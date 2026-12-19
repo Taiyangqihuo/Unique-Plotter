@@ -54,7 +54,7 @@
 - `src-tauri/src/analysis/`：插值、等值线、hull、截面、限值与图运算。
 - `src-tauri/src/io/`：文件导入、工程读写与导出。
 - `tests/e2e/`：端到端测试；`tests/baseline/`：截图基线。
-- `fixtures/`：示例与测试用数据。
+- `fixtures/`：本地示例与测试数据目录，已加入忽略规则，不包含在仓库中。
 
 ## 开发环境
 
@@ -85,6 +85,8 @@ npm run test:e2e
 ```
 
 E2E 默认使用 Microsoft Edge 通道和 `http://127.0.0.1:4173`；首次运行可能需要 `npx playwright install msedge`。如本机已有 dev server，Playwright 会复用它，否则会先执行 `npm run build` 并启动 preview。
+
+`fixtures/` 不随仓库分发；依赖其中数据的 Rust 测试需要在本地自行准备同名文件后才能运行。
 
 当前基线：Rust 50 项测试通过，Playwright 9 项测试通过，Svelte 类型检查 0 错误 0 警告。
 
