@@ -14,7 +14,7 @@
 
   let { open = $bindable(false) }: { open: boolean } = $props();
 
-  const priorities = ['数据浏览器与公式', '等值线面积 / 3D 投影', '页面排版与报告模板', '批量报告与脚本工作流'];
+  const priorities = ['公式派生与数据筛选', '等值线面积 / 3D 投影', '页面排版与报告模板', '批量报告与脚本工作流'];
 
   const groups = [
     {
@@ -22,9 +22,9 @@
       title: '数据工作台',
       subtitle: 'Data In',
       icon: Database,
-      now: ['三列 X/Y/Z 散点导入（ASC / CSV / TXT）', '列映射、分隔符与预览', 'WOT A/V/E 参考标记识别', '工程 ZIP 保存与打开'],
+      now: ['三列 X/Y/Z 散点导入（ASC / CSV / TXT）', '列映射、分隔符与预览', '原始数据浏览器：范围筛选、排序与分页', 'WOT A/V/E 参考标记识别', '工程 ZIP 保存与打开'],
       next: [
-        '数据浏览器：多通道、属性、筛选与冻结列',
+        '公式派生通道与多通道属性、冻结列',
         'Excel / MATLAB / netCDF / CAN / PAK / ATF 导入',
         '缺失值、类型、通道增删改与公式派生',
         '批量文件队列、模板识别与导入诊断',
@@ -49,12 +49,12 @@
       title: '等值线与曲面',
       subtitle: 'Contour & 3D',
       icon: Layers,
-      now: ['2D 等值线、硬边分色、标签与色条', '凸包矢量遮挡与 hover 过滤', '3D 曲面 / Spikes / Bargraph', '常数 / 曲线截面与两图数据运算'],
+      now: ['2D 等值线、硬边分色、标签与色条', '凸包矢量遮挡与 hover 过滤', '实测散点与 Z 极值叠加', '3D 曲面 / Spikes / Bargraph', '常数 / 曲线截面与两图数据运算'],
       next: [
         '等值线编辑：逐条增删、线型、标签密度',
-        '等值线面积、极值标记、多数据集同图',
+        '等值线面积、多数据集同图',
         '自由 Hull / 岛屿边界与样条轮廓',
-        'Gridding：Linear / TPS / 平滑与缺失值处理',
+        'Gridding：平滑、缺失值处理与外推',
         '3D 投影、裁剪 / 置零 / 外推、曲面等值线与重采样',
       ],
     },

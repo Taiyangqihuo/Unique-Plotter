@@ -54,6 +54,7 @@
     XyzPoint,
   } from '$lib/api/types';
   import ColorScaleEditor from '$lib/components/ColorScaleEditor.svelte';
+  import DataBrowserDialog from '$lib/components/DataBrowserDialog.svelte';
   import ExportDialog from '$lib/components/ExportDialog.svelte';
   import ImportDialog from '$lib/components/ImportDialog.svelte';
   import InterpPanel from '$lib/components/InterpPanel.svelte';
@@ -121,6 +122,7 @@
   }
 
   let importOpen = $state(false);
+  let browserOpen = $state(false);
   let projectOpen = $state(false);
   let exportOpen = $state(false);
   let roadmapOpen = $state(false);
@@ -1416,6 +1418,15 @@
           </span>
           <button
             class="btn-secondary h-8 shrink-0 px-2.5 py-1"
+            disabled={!dataset}
+            onclick={() => (browserOpen = true)}
+            title="查看原始点表、范围筛选、排序与分页"
+          >
+            <Database size={13} strokeWidth={1.9} aria-hidden="true" />
+            数据浏览
+          </button>
+          <button
+            class="btn-secondary h-8 shrink-0 px-2.5 py-1"
             disabled={!dataset || activeView?.kind !== 'source'}
             onclick={() => (metaOpen = true)}
             title={activeView?.kind === 'derived'
@@ -1587,7 +1598,7 @@
           </span>
           <span class="min-w-0 flex-1">
             <span class="block text-xs font-semibold text-foreground">功能蓝图</span>
-            <span class="block truncate text-[11px] text-muted-foreground">数据浏览器 · 等值线面积 · 页面排版 · 自动化报告</span>
+            <span class="block truncate text-[11px] text-muted-foreground">公式派生 · 等值线面积 · 页面排版 · 自动化报告</span>
           </span>
           <ChevronRight size={15} strokeWidth={1.8} class="shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" aria-hidden="true" />
         </button>
@@ -1754,4 +1765,5 @@
   onPrint={printPage}
 />
 <RoadmapDialog bind:open={roadmapOpen} />
+<DataBrowserDialog bind:open={browserOpen} {dataset} />
 <MetadataDialog bind:open={metaOpen} {dataset} onApply={applyDatasetMetadata} />

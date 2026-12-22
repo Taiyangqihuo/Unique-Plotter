@@ -527,7 +527,7 @@
     </span>
     <span class="min-w-0 flex-1">
       <span class="block text-xs font-semibold text-foreground">功能蓝图</span>
-      <span class="block truncate text-[11px] text-muted-foreground">数据浏览器 · 3D 投影 · 页面排版 · 批量报告</span>
+      <span class="block truncate text-[11px] text-muted-foreground">公式派生 · 3D 投影 · 页面排版 · 批量报告</span>
     </span>
     <ChevronRight size={15} strokeWidth={1.8} class="shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" aria-hidden="true" />
   </button>
