@@ -19,6 +19,7 @@ import type {
   ProjectFile,
   SectionAxis,
   Series,
+  SmoothMethod,
   SurfacePayload,
   SurfaceRequest,
   XyzDataset,
@@ -115,4 +116,13 @@ export function analyzeLimit(
   direction: LimitDirection,
 ): Promise<LimitReport> {
   return invoke<LimitReport>('analyze_limit', { series, threshold, direction });
+}
+
+export function smoothSeries(
+  series: Series,
+  method: SmoothMethod,
+  window: number,
+  polyorder: number,
+): Promise<Series> {
+  return invoke<Series>('smooth_series', { series, method, window, polyorder });
 }

@@ -167,6 +167,8 @@ export interface Series {
 
 export type LimitDirection = 'above' | 'below';
 
+export type SmoothMethod = 'movingAverage' | 'median' | 'savitzkyGolay';
+
 export interface LimitInterval {
   startX: number;
   endX: number;
@@ -199,6 +201,7 @@ export interface XySeriesSpec {
   y: number[];
   axis: 'y' | 'y2';
   color: string;
+  dash?: string;
 }
 
 export type ExportFormat = 'png' | 'svg' | 'pdf';

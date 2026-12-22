@@ -52,6 +52,7 @@
         width: lineWidth,
         shape: limited > 0 ? 'spline' : 'linear',
         smoothing: limited,
+        ...(spec.dash ? { dash: spec.dash } : {}),
       },
       marker: { color: spec.color, size: 5 },
       showlegend: series.length > 1,

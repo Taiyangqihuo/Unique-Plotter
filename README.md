@@ -9,6 +9,7 @@
 - 基于 scirs2 `griddata` 的六种插值方法，可调网格密度；支持等距 / 非等距等值线、分色、标签与色条。
 - Plotly 2D 等值线、3D 曲面 / Bargraph / Spikes、凸包遮挡、实测散点与 Z 极值标记。
 - XY 双轴图、截面图、WOT 曲线、阈值越限分析与两图数据运算。
+- XY 信号平滑：移动平均、中值滤波与 Savitzky-Golay（scirs2-signal），结果叠加显示。
 - 工程保存 / 打开，PNG / SVG 导出；所有计算在本地完成。
 
 ## 技术栈

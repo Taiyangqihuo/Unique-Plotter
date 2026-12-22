@@ -5,5 +5,6 @@ pub mod limits;
 pub mod map_ops;
 pub mod map_view;
 pub mod section;
+pub mod smooth;
 pub mod surface;
 pub mod wot;

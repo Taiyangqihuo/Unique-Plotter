@@ -1,10 +1,11 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { analyzeLimit } from '$lib/api';
+  import { analyzeLimit, smoothSeries } from '$lib/api';
   import type {
     LimitDirection,
     LimitReport,
     Series,
+    SmoothMethod,
     XyzDataset,
     XySeriesSpec,
   } from '$lib/api/types';
@@ -59,6 +60,16 @@
 
   function unitLabel(name: string, unit: string) {
     return unit.trim() ? `${name} [${unit}]` : name;
+  }
+
+  const smoothMethods: Array<{ value: SmoothMethod; label: string; hint: string }> = [
+    { value: 'savitzkyGolay', label: 'Savitzky-Golay', hint: '多项式拟合平滑，保留趋势与峰形' },
+    { value: 'movingAverage', label: '移动平均', hint: '窗口内算术平均，抑制高频波动' },
+    { value: 'median', label: '中值滤波', hint: '窗口内中位数，抑制脉冲异常点' },
+  ];
+
+  function smoothMethodLabel(method: SmoothMethod) {
+    return smoothMethods.find((item) => item.value === method)?.label ?? method;
   }
 
   let choices = $derived.by<Choice[]>(() => {
@@ -223,6 +234,34 @@
   let chartMode = $state<'lines' | 'markers' | 'lines+markers'>('lines+markers');
   let lineWidth = $state(2);
   let smoothing = $state(0.35);
+  let smoothMethod = $state<SmoothMethod>('savitzkyGolay');
+  let smoothWindow = $state(5);
+  let smoothPolyorder = $state(2);
+  let smoothed = $state<Series | null>(null);
+  let smoothedKey = $state('');
+  let smoothedSignature = $state('');
+  let smoothBusy = $state(false);
+  let smoothError = $state('');
+
+  let activeSmoothed = $derived(
+    smoothed && primary && smoothedKey === primary.key ? smoothed : null,
+  );
+
+  let displaySeries = $derived.by<XySeriesSpec[]>(() => {
+    const list = [...chartSeries];
+    if (activeSmoothed && primary) {
+      list.push({
+        key: 'smooth',
+        name: `${primary.label} · ${smoothMethodLabel(smoothMethod)}`,
+        x: activeSmoothed.x,
+        y: activeSmoothed.y,
+        axis: 'y',
+        color: '#0f9f8f',
+        dash: 'dash',
+      });
+    }
+    return list;
+  });
 
   let thresholdInput = $state('');
   let direction = $state<LimitDirection>('above');
@@ -235,6 +274,10 @@
 
   $effect(() => {
     const current = primary;
+    smoothed = null;
+    smoothedKey = '';
+    smoothedSignature = '';
+    smoothError = '';
     if (!current) {
       thresholdInput = '';
       report = null;
@@ -325,6 +368,58 @@
     }
   }
 
+  function clearSmooth() {
+    smoothed = null;
+    smoothedKey = '';
+    smoothedSignature = '';
+    smoothError = '';
+  }
+
+  async function runSmooth() {
+    if (!primary || smoothBusy) return;
+    const window = Number(smoothWindow);
+    const polyorder = Number(smoothPolyorder);
+    if (!Number.isFinite(window) || Math.round(window) !== window) {
+      smoothError = '平滑窗口必须为整数';
+      return;
+    }
+    if (smoothMethod === 'savitzkyGolay' && (!Number.isFinite(polyorder) || Math.round(polyorder) !== polyorder || polyorder < 0)) {
+      smoothError = '多项式阶数必须为非负整数';
+      return;
+    }
+    const key = primary.key;
+    smoothBusy = true;
+    smoothError = '';
+    try {
+      const series: Series = {
+        name: primary.label,
+        x: primary.x,
+        y: primary.y,
+        labels: primary.x.map(() => null),
+      };
+      const result = await smoothSeries(
+        series,
+        smoothMethod,
+        window,
+        smoothMethod === 'savitzkyGolay' ? polyorder : 0,
+      );
+      if (primaryKey !== key) return;
+      smoothed = result;
+      smoothedKey = key;
+      smoothedSignature =
+        smoothMethod === 'savitzkyGolay'
+          ? `${smoothMethodLabel(smoothMethod)} · 窗口 ${window} · 阶数 ${polyorder}`
+          : `${smoothMethodLabel(smoothMethod)} · 窗口 ${window}`;
+      smoothError = '';
+    } catch (err) {
+      if (primaryKey !== key) return;
+      clearSmooth();
+      smoothError = err instanceof Error ? err.message : String(err);
+    } finally {
+      smoothBusy = false;
+    }
+  }
+
   let staleReport = $derived(report !== null && analyzedKey !== (primary?.key ?? ''));
 </script>
 
@@ -340,7 +435,7 @@
       </span>
     </div>
     <p class="mt-2 text-xs leading-5 text-muted-foreground">
-      选择通道与左右 Y 轴，叠加参考曲线和阈值线；越限统计针对左轴主系列。
+      选择通道与左右 Y 轴，叠加参考曲线、平滑滤波与阈值线；越限统计针对左轴主系列。
     </p>
   </div>
 
@@ -516,6 +611,92 @@
         </div>
       {/if}
     </section>
+
+    <section class="space-y-3.5">
+      <div class="flex items-center justify-between border-b border-border pb-2.5">
+        <span class="inline-flex items-center gap-1.5 text-xs font-semibold">
+          <SlidersHorizontal size={13} strokeWidth={1.9} aria-hidden="true" />
+          信号平滑
+        </span>
+        <span class="chip">scirs2-signal</span>
+      </div>
+
+      <label class="block">
+        <span class="field-label">平滑方法</span>
+        <select
+          id="xy-smooth-method"
+          class="field-input px-2.5"
+          bind:value={smoothMethod}
+          onchange={clearSmooth}
+          disabled={!primary}
+        >
+          {#each smoothMethods as method}
+            <option value={method.value}>{method.label}</option>
+          {/each}
+        </select>
+        <span class="mt-1 block text-[10px] leading-4 text-muted-foreground">
+          {smoothMethods.find((item) => item.value === smoothMethod)?.hint ?? ''}
+        </span>
+      </label>
+
+      <div class="grid grid-cols-2 gap-2.5">
+        <label class="block">
+          <span class="field-label">窗口点数</span>
+          <input
+            id="xy-smooth-window"
+            type="number"
+            min={smoothMethod === 'movingAverage' ? 2 : 3}
+            max="99"
+            step={smoothMethod === 'movingAverage' ? 1 : 2}
+            class="field-input px-2.5 font-mono"
+            bind:value={smoothWindow}
+            onchange={clearSmooth}
+            disabled={!primary}
+          />
+        </label>
+        <label class="block" class:opacity-45={smoothMethod !== 'savitzkyGolay'}>
+          <span class="field-label">多项式阶数</span>
+          <input
+            id="xy-smooth-polyorder"
+            type="number"
+            min="0"
+            max="20"
+            step="1"
+            class="field-input px-2.5 font-mono"
+            bind:value={smoothPolyorder}
+            onchange={clearSmooth}
+            disabled={!primary || smoothMethod !== 'savitzkyGolay'}
+          />
+        </label>
+      </div>
+
+      <div class="flex gap-2">
+        <button
+          class="btn-primary flex-1 py-2.5 disabled:shadow-none"
+          disabled={!primary || smoothBusy}
+          onclick={runSmooth}
+        >
+          {smoothBusy ? '正在平滑…' : '应用平滑'}
+        </button>
+        {#if activeSmoothed}
+          <button class="btn-secondary px-3 py-2.5 text-xs" onclick={clearSmooth}>清除</button>
+        {/if}
+      </div>
+
+      {#if smoothError}
+        <p class="rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs leading-5 text-destructive">{smoothError}</p>
+      {/if}
+
+      {#if activeSmoothed}
+        <p class="rounded-lg border border-[#0f9f8f]/25 bg-[#0f9f8f]/5 px-3 py-2 text-[11px] leading-5 text-muted-foreground">
+          已叠加平滑曲线：<span class="font-medium text-foreground/85">{smoothedSignature}</span>。按 X 升序对主系列 Y 序列滤波，不修改原始数据。
+        </p>
+      {:else if primary}
+        <div class="rounded-xl border border-dashed border-border px-3.5 py-3 text-[11px] leading-5 text-muted-foreground">
+          对主系列按 X 排序后的 Y 序列执行平滑，并在图中以虚线叠加；原始数据保持不变。
+        </div>
+      {/if}
+    </section>
   </div>
 
   <button
@@ -543,7 +724,7 @@
         <div class="min-w-0">
           <div class="flex items-center gap-2">
             <p class="eyebrow">XY Canvas · Dual Y Axis</p>
-            <span class="rounded-full border border-border bg-muted/50 px-1.5 py-px font-mono text-[9px] text-muted-foreground">{chartSeries.length} SERIES</span>
+            <span class="rounded-full border border-border bg-muted/50 px-1.5 py-px font-mono text-[9px] text-muted-foreground">{displaySeries.length} SERIES</span>
           </div>
           <h2 class="mt-0.5 truncate text-sm font-semibold tracking-tight text-foreground">二维 XY 图表</h2>
         </div>
@@ -561,12 +742,18 @@
             {secondary.shortName}
           </span>
         {/if}
+        {#if activeSmoothed}
+          <span class="hidden items-center gap-1.5 rounded-full border border-border bg-muted/45 px-2.5 py-1 text-[10px] font-medium text-muted-foreground sm:inline-flex">
+            <span class="h-2 w-2 rounded-full bg-[#0f9f8f]"></span>
+            平滑
+          </span>
+        {/if}
       </div>
     </div>
     <div class="min-h-0 flex-1 p-2">
       <div class="h-full rounded-xl bg-background">
         <XYChart
-          series={chartSeries}
+          series={displaySeries}
           xTitle={xAxisTitle}
           primaryTitle={primaryAxisTitle}
           secondaryTitle={secondaryAxisTitle}

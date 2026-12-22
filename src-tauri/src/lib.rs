@@ -17,6 +17,7 @@ pub fn run() {
             commands::resolve_levels,
             commands::build_map,
             commands::analyze_limit,
+            commands::smooth_series,
             commands::list_colormaps,
             commands::save_colormap,
             commands::build_wot,

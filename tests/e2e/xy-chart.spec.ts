@@ -79,6 +79,7 @@ test('xy workspace plots dual axes and reports limit exceedances', async ({ page
 
     (window as any).__calls = [];
     (window as any).__lastLimit = null;
+    (window as any).__lastSmooth = null;
     (window as any).__TAURI_INTERNALS__ = {
       invoke: async (cmd: string, args?: any) => {
         (window as any).__calls.push(cmd);
@@ -97,6 +98,15 @@ test('xy workspace plots dual axes and reports limit exceedances', async ({ page
             return wot;
           case 'list_colormaps':
             return {};
+          case 'smooth_series': {
+            (window as any).__lastSmooth = args;
+            return {
+              name: `${args.series.name} · 平滑`,
+              x: args.series.x,
+              y: args.series.y.map((value: number) => value + 1),
+              labels: args.series.x.map(() => null),
+            };
+          }
           case 'analyze_limit': {
             (window as any).__lastLimit = args;
             const threshold = Number(args.threshold);
@@ -194,6 +204,40 @@ test('xy workspace plots dual axes and reports limit exceedances', async ({ page
   await expect(page).toHaveScreenshot('e2e-xy-limit.png', {
     maxDiffPixelRatio: 0.02,
   });
+
+  await page.locator('#xy-smooth-method').selectOption('movingAverage');
+  await page.locator('#xy-smooth-window').fill('4');
+  await page.getByRole('button', { name: '应用平滑' }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const args = (window as any).__lastSmooth;
+        return args ? [args.method, args.window, args.polyorder] : null;
+      }),
+    )
+    .toEqual(['movingAverage', 4, 0]);
+  await expect
+    .poll(() =>
+      page.evaluate(() => (document.querySelector('.js-plotly-plot') as any)?.data?.length ?? 0),
+    )
+    .toBe(3);
+  const smoothTrace = await page.evaluate(() => {
+    const gd = document.querySelector('.js-plotly-plot') as any;
+    const trace = gd?.data?.[2];
+    return { name: trace?.name ?? '', dash: trace?.line?.dash ?? '' };
+  });
+  expect(smoothTrace.name).toContain('移动平均');
+  expect(smoothTrace.dash).toBe('dash');
+  await expect(page).toHaveScreenshot('e2e-xy-smooth.png', {
+    maxDiffPixelRatio: 0.02,
+  });
+
+  await page.getByRole('button', { name: '清除', exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => (document.querySelector('.js-plotly-plot') as any)?.data?.length ?? 0),
+    )
+    .toBe(2);
 
   await page.getByRole('button', { name: '等值线图' }).click();
   await expect(page.getByRole('heading', { name: '等值线与标签' })).toBeVisible();

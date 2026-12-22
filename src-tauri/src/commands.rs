@@ -9,6 +9,7 @@ use crate::analysis::map_view::build_map_view;
 use crate::analysis::section::{
     CurveMode, SectionAxis, const_section as do_const_section, curve_section as do_curve_section,
 };
+use crate::analysis::smooth::{SmoothMethod, smooth_series as do_smooth_series};
 use crate::analysis::surface::build_surface_payload;
 use crate::analysis::wot::from_wot;
 use crate::core::error::{AppError, AppResult};
@@ -92,6 +93,16 @@ pub fn analyze_limit(
     direction: LimitDirection,
 ) -> AppResult<LimitReport> {
     do_analyze_limit(&series, threshold, direction)
+}
+
+#[tauri::command]
+pub fn smooth_series(
+    series: Series,
+    method: SmoothMethod,
+    window: usize,
+    polyorder: usize,
+) -> AppResult<Series> {
+    do_smooth_series(&series, method, window, polyorder)
 }
 
 #[tauri::command]
