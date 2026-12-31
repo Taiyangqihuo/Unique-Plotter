@@ -1,35 +1,32 @@
 import { expect, test } from '@playwright/test';
 
-const plotTraceCount = (page: import('@playwright/test').Page) =>
-  page.evaluate(() => (document.querySelector('.js-plotly-plot') as any)?.data?.length ?? 0);
-
-const contourTraceCount = (page: import('@playwright/test').Page) =>
-  page.evaluate(
-    () =>
-      ((document.querySelector('.js-plotly-plot') as any)?.data ?? []).filter(
-        (trace: any) => trace.type === 'contour',
-      ).length,
-  );
-
-const contourLevelCount = (page: import('@playwright/test').Page) =>
+const bandColorCount = (page: import('@playwright/test').Page) =>
   page.evaluate(() => {
-    const trace = ((document.querySelector('.js-plotly-plot') as any)?.data ?? []).find(
-      (item: any) => item.type === 'contour',
-    );
-    return trace?.contours?.value?.length ?? 0;
+    const data = ((document.querySelector('.js-plotly-plot') as any)?.data ?? []) as any[];
+    const colors = new Set<string>();
+    for (const trace of data) {
+      if (trace.type !== 'contour') continue;
+      if (typeof trace.fillcolor === 'string') colors.add(trace.fillcolor);
+      if (Array.isArray(trace.colorscale)) {
+        for (const entry of trace.colorscale) {
+          if (entry?.[1]) colors.add(String(entry[1]));
+        }
+      }
+    }
+    return colors.size;
   });
 
 test('map demo switches equidistant and non-equidistant contour paths', async ({ page }) => {
   await page.goto('/spike/map-demo');
   await expect(page.getByRole('heading', { name: 'MapPlot 渲染验证' })).toBeVisible();
-  await expect.poll(() => plotTraceCount(page)).toBe(1);
-  await expect.poll(() => contourLevelCount(page)).toBe(10);
+  await expect.poll(() => bandColorCount(page)).toBeGreaterThan(5);
+  const equidistantBands = await bandColorCount(page);
   await expect(page.locator('.colorbar')).toHaveCount(1);
 
   await page.getByRole('button', { name: '切换到非等距' }).click();
-  await expect.poll(() => contourTraceCount(page)).toBe(1);
-  await expect.poll(() => plotTraceCount(page)).toBe(1);
-  await expect.poll(() => contourLevelCount(page)).toBe(6);
+  await expect
+    .poll(() => bandColorCount(page))
+    .toBeLessThan(equidistantBands);
   await expect(page.locator('.colorbar')).toHaveCount(1);
   await expect(page.locator('.js-plotly-plot')).toBeVisible();
   await expect(page).toHaveScreenshot('e2e-map-nonequidistant.png', {

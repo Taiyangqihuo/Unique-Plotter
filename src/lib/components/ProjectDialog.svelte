@@ -1,20 +1,59 @@
 <script lang="ts">
+  import { open as openFileDialog, save as saveFileDialog } from '@tauri-apps/plugin-dialog';
+  import { errorMessage } from '$lib/errors';
+
   let {
     open = $bindable(false),
     onSave,
     onOpen,
   }: {
     open: boolean;
-    onSave: (path: string) => void;
-    onOpen: (path: string) => void;
+    onSave: (path: string) => void | Promise<void>;
+    onOpen: (path: string) => void | Promise<void>;
   } = $props();
 
   let path = $state('project.umap');
   let error = $state('');
   let busy = $state(false);
 
-  async function run(kind: 'save' | 'open') {
-    if (!path.trim()) {
+  async function browseSave() {
+    error = '';
+    try {
+      const selected = await saveFileDialog({
+        defaultPath: path.trim() || 'project.umap',
+        filters: [{ name: 'Unique Plotter 工程', extensions: ['umap'] }],
+      });
+      if (typeof selected === 'string' && selected.trim()) {
+        path = /\.[^\\/]+$/.test(selected) ? selected : `${selected}.umap`;
+      }
+    } catch (err) {
+      error = errorMessage(err);
+    }
+  }
+
+  async function browseOpen() {
+    error = '';
+    try {
+      const selected = await openFileDialog({
+        multiple: false,
+        directory: false,
+        filters: [
+          { name: '工程文件', extensions: ['umap', 'zip'] },
+          { name: 'All files', extensions: ['*'] },
+        ],
+      });
+      if (typeof selected === 'string' && selected.trim()) {
+        path = selected;
+        await run('open', selected);
+      }
+    } catch (err) {
+      error = errorMessage(err);
+    }
+  }
+
+  async function run(kind: 'save' | 'open', explicitPath?: string) {
+    const target = (explicitPath ?? path).trim();
+    if (!target) {
       error = '请输入工程路径';
       return;
     }
@@ -22,13 +61,13 @@
     error = '';
     try {
       if (kind === 'save') {
-        await onSave(path);
+        await onSave(target);
       } else {
-        await onOpen(path);
+        await onOpen(target);
       }
       open = false;
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      error = errorMessage(err);
     } finally {
       busy = false;
     }
@@ -49,23 +88,35 @@
           <div>
             <p class="eyebrow">Project Archive</p>
             <h2 id="project-dialog-title" class="mt-0.5 text-lg font-semibold tracking-tight">工程文件</h2>
-            <p class="mt-1 text-xs leading-5 text-muted-foreground">保存为 ZIP：manifest.json、data/；包含数据、网格与当前样式。</p>
+            <p class="mt-1 text-xs leading-5 text-muted-foreground">保存为 ZIP（.umap）：包含数据、网格、样式与叠加配置；建议通过浏览按钮选择位置。</p>
           </div>
         </div>
-        <button class="rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground" onclick={() => (open = false)}>关闭</button>
+        <button class="shrink-0 whitespace-nowrap rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground" onclick={() => (open = false)}>关闭</button>
       </div>
       <div class="space-y-3 px-6 py-5">
-        <label class="block">
-          <span class="field-label">工程路径</span>
-          <input class="field-input font-mono" bind:value={path} placeholder="project.umap" />
-        </label>
+        <div>
+          <label class="field-label" for="project-file-path">工程路径</label>
+          <div class="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+            <input
+              id="project-file-path"
+              class="field-input font-mono"
+              bind:value={path}
+              placeholder="project.umap"
+              oninput={() => (error = '')}
+            />
+            <button class="btn-secondary px-3" disabled={busy} onclick={browseSave}>浏览…</button>
+          </div>
+        </div>
         {#if error}
-          <p class="rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs leading-5 text-destructive">{error}</p>
+          <p class="rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs leading-5 text-destructive" role="alert">{error}</p>
         {/if}
       </div>
-      <div class="flex justify-end gap-2 border-t border-border bg-muted/25 px-6 py-4">
-        <button class="btn-secondary px-4 py-2" disabled={busy} onclick={() => run('open')}>打开工程</button>
-        <button class="btn-primary px-4 py-2" disabled={busy} onclick={() => run('save')}>保存工程</button>
+      <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/25 px-6 py-4">
+        <button class="btn-secondary px-3 py-2 text-xs" disabled={busy} onclick={browseOpen}>选择已有工程…</button>
+        <div class="flex gap-2">
+          <button class="btn-secondary px-4 py-2" disabled={busy} onclick={() => run('open')}>打开工程</button>
+          <button class="btn-primary px-4 py-2" disabled={busy} onclick={() => run('save')}>保存工程</button>
+        </div>
       </div>
     </div>
   </div>

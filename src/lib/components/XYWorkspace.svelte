@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { analyzeLimit, smoothSeries } from '$lib/api';
+  import { errorMessage } from '$lib/errors';
   import type {
     LimitDirection,
     LimitReport,
@@ -22,11 +23,13 @@
     wot = null,
     sectionSeries = [],
     onOpenRoadmap,
+    active = true,
   }: {
     dataset?: XyzDataset | null;
     wot?: Series | null;
     sectionSeries?: Series[];
     onOpenRoadmap?: () => void;
+    active?: boolean;
   } = $props();
 
   type Choice = {
@@ -362,7 +365,7 @@
     } catch (err) {
       if (primaryKey !== key) return;
       report = null;
-      limitError = err instanceof Error ? err.message : String(err);
+      limitError = errorMessage(err);
     } finally {
       limitBusy = false;
     }
@@ -414,7 +417,7 @@
     } catch (err) {
       if (primaryKey !== key) return;
       clearSmooth();
-      smoothError = err instanceof Error ? err.message : String(err);
+      smoothError = errorMessage(err);
     } finally {
       smoothBusy = false;
     }
@@ -762,6 +765,7 @@
           {smoothing}
           threshold={chartThreshold}
           emptyText={dataset ? '选择至少一个系列后显示二维 XY 图表' : '导入数据后选择通道，即可生成二维 XY 图表'}
+          {active}
         />
       </div>
     </div>

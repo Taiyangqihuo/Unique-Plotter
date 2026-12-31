@@ -142,10 +142,20 @@ mod tests {
 
     #[test]
     fn builds_equidistant_payload() {
-        let payload = build_map_view(request("100,10,130")).unwrap();
-        assert_eq!(payload.levels, vec![100.0, 110.0, 120.0, 130.0]);
+        let payload = build_map_view(request("100,5,115")).unwrap();
+        assert_eq!(payload.levels, vec![100.0, 105.0, 110.0, 115.0]);
         assert_eq!(payload.bands.len(), 5);
+        assert!(payload.bands.windows(2).all(|pair| pair[0].hi == pair[1].lo));
         assert_eq!(payload.label_format, ".1f");
+    }
+
+    #[test]
+    fn bands_skip_out_of_range_levels_and_cover_data_extent() {
+        let payload = build_map_view(request("100,10,130")).unwrap();
+        // 数据范围为 95..116，仅 100、110 在内部；120、130 不应产生零宽色块。
+        assert_eq!(payload.bands.len(), 3);
+        assert_eq!((payload.bands[0].lo, payload.bands[2].hi), (95.0, 116.0));
+        assert!(payload.bands.iter().all(|band| band.hi > band.lo));
     }
 
     #[test]
@@ -157,6 +167,30 @@ mod tests {
     #[test]
     fn palette_stops_are_available_for_builtins() {
         assert_eq!(palette_stops("viridis").len(), 9);
+    }
+
+    #[test]
+    fn palette_and_reverse_update_bands_and_colorscale() {
+        let mut req = request("100,104,109,115");
+        let viridis = build_map_view(req.clone()).unwrap();
+        req.palette = "turbo".to_string();
+        let turbo = build_map_view(req.clone()).unwrap();
+        assert_ne!(viridis.bands[0].color, turbo.bands[0].color);
+        assert_ne!(viridis.colorscale, turbo.colorscale);
+
+        req.reverse = true;
+        let reversed = build_map_view(req).unwrap();
+        assert_eq!(reversed.bands[0].color, turbo.bands.last().unwrap().color);
+        assert_eq!(
+            reversed.bands.last().unwrap().color,
+            turbo.bands[0].color
+        );
+        assert_eq!(reversed.colorscale[0].1, reversed.bands[0].color);
+        assert_eq!(
+            reversed.colorscale.last().unwrap().1,
+            reversed.bands.last().unwrap().color
+        );
+        assert_ne!(reversed.colorscale, turbo.colorscale);
     }
 
     #[test]
@@ -185,4 +219,5 @@ mod tests {
         assert!(payload.levels[9] <= payload.zmax + 1e-6);
         assert!(payload.levels[0] > 200.0);
     }
+
 }

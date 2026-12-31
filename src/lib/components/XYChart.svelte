@@ -15,6 +15,7 @@
     smoothing = 0,
     threshold = null as { value: number; direction: LimitDirection } | null,
     emptyText = '导入数据后选择通道，即可生成二维 XY 图表',
+    active = true,
   }: {
     series?: XySeriesSpec[];
     xTitle?: string;
@@ -25,10 +26,12 @@
     smoothing?: number;
     threshold?: { value: number; direction: LimitDirection } | null;
     emptyText?: string;
+    active?: boolean;
   } = $props();
 
   let container = $state<HTMLDivElement | null>(null);
   let mounted = $state(false);
+  let activeNow = true;
 
   function isDark() {
     return (
@@ -169,13 +172,26 @@
     const node = container;
     if (!node) return;
     const observer = new ResizeObserver(() => {
-      if (series.length > 0) plotly.Plots.resize(node);
+      if (activeNow && series.length > 0 && node.clientWidth > 0 && node.clientHeight > 0) {
+        plotly.Plots.resize(node);
+      }
     });
     observer.observe(node);
     return () => {
       observer.disconnect();
       plotly.purge(node);
     };
+  });
+
+  $effect(() => {
+    activeNow = active;
+    if (!active || !mounted || !container) return;
+    const node = container;
+    const frame = requestAnimationFrame(() => {
+      if (node.clientWidth <= 0 || node.clientHeight <= 0) return;
+      if ((node as any).data || (node as any)._fullLayout) plotly.Plots.resize(node);
+    });
+    return () => cancelAnimationFrame(frame);
   });
 
   $effect(() => {

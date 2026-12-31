@@ -31,11 +31,13 @@
   import Scissors from '@lucide/svelte/icons/scissors';
   import Sparkles from '@lucide/svelte/icons/sparkles';
   import Upload from '@lucide/svelte/icons/upload';
+  import X from '@lucide/svelte/icons/x';
   import Workflow from '@lucide/svelte/icons/workflow';
   import type {
     AutoMode,
     ColorStop,
     Connection,
+    ContourLineDash,
     CurveMode,
     ExportFormat,
     Grid,
@@ -44,6 +46,9 @@
     MapOpResult,
     MapOperand,
     MapPlotPayload,
+    MapDomain,
+    OverlayCurve,
+    OverlayPoint,
     ProjectFile,
     SavedProject,
     Series,
@@ -59,9 +64,11 @@
   import ImportDialog from '$lib/components/ImportDialog.svelte';
   import InterpPanel from '$lib/components/InterpPanel.svelte';
   import LevelEditor from '$lib/components/LevelEditor.svelte';
+  import CurveOverlayDialog from '$lib/components/CurveOverlayDialog.svelte';
   import MapOpDialog from '$lib/components/MapOpDialog.svelte';
   import MapPlot from '$lib/components/MapPlot.svelte';
   import MetadataDialog from '$lib/components/MetadataDialog.svelte';
+  import OverlayLayerDialog from '$lib/components/OverlayLayerDialog.svelte';
   import ProjectDialog from '$lib/components/ProjectDialog.svelte';
   import RoadmapDialog from '$lib/components/RoadmapDialog.svelte';
   import SectionDialog from '$lib/components/SectionDialog.svelte';
@@ -70,6 +77,7 @@
   import WotPlot from '$lib/components/WotPlot.svelte';
   import XYWorkspace from '$lib/components/XYWorkspace.svelte';
   import { convertUnitValue, unitConversion, type AxisLabels } from '$lib/units';
+  import { errorMessage } from '$lib/errors';
 
   type Tab = 'interp' | 'levels' | 'colors' | 'surface';
   type ViewKind = 'source' | 'derived';
@@ -89,9 +97,22 @@
     lineColor: string;
     lineWidth: number;
     lineSmoothing: number;
+    lineDash: ContourLineDash;
+    showContourLabels: boolean;
+    contourLabelSize: number;
     connection: Connection;
     surfaceStyle: SurfaceStyle;
     viewMode: '2d' | '3d';
+    overlayCurves: OverlayCurve[];
+    showCurves: boolean;
+    overlayPoints: OverlayPoint[];
+    showOverlay: boolean;
+    overlayMode: 'scatter' | 'bubble';
+    overlayLabels: boolean;
+    overlayLegend: boolean;
+    overlayName: string;
+    showScatter: boolean;
+    showExtremes: boolean;
   }
 
   interface MapView {
@@ -117,7 +138,7 @@
 
   interface MapOpMeta {
     shortName: string;
-    op: MapOp;
+    op?: MapOp;
     operandIds: [string, string];
   }
 
@@ -161,6 +182,18 @@
   let mapRatio = $state(70);
   let showScatter = $state(false);
   let showExtremes = $state(false);
+  let overlayOpen = $state(false);
+  let overlayPoints = $state<OverlayPoint[]>([]);
+  let overlayText = $state('');
+  let overlayName = $state('');
+  let overlayMode = $state<'scatter' | 'bubble'>('scatter');
+  let showOverlay = $state(false);
+  let overlayLabels = $state(false);
+  let overlayLegend = $state(false);
+  let renderMaxDim = $state(180);
+  let curvesOpen = $state(false);
+  let overlayCurves = $state<OverlayCurve[]>([]);
+  let showCurves = $state(false);
   let dragging = $state(false);
   let splitEl = $state<HTMLDivElement | null>(null);
   let buildSeq = 0;
@@ -177,6 +210,27 @@
   let opOpen = $state(false);
   const operandCache = new Map<string, MapOperand>();
   const wotCache = new Map<string, Series>();
+  const VIEW_CACHE_LIMIT = 6;
+  const MAX_OVERLAY_POINTS = 100_000;
+  const mapCache = new Map<
+    string,
+    {
+      payload: MapPlotPayload;
+      grid: Grid;
+      hullKey: string;
+      wotKey: string;
+      styleKey: string;
+    }
+  >();
+  const surfaceCache = new Map<
+    string,
+    {
+      payload: SurfacePayload;
+      grid: Grid;
+      styleKey: string;
+    }
+  >();
+  let surfaceSeq = 0;
 
   let levelExpression = $state('100,10,130');
   let autoMode = $state<AutoMode>('manual');
@@ -191,8 +245,25 @@
   let lineColor = $state('#2b2b2b');
   let lineWidth = $state(1);
   let lineSmoothing = $state(0);
+  let lineDash = $state<ContourLineDash>('solid');
+  let showContourLabels = $state(true);
+  let contourLabelSize = $state(11);
   let connection = $state<Connection>('polygon');
   let rebuildNonce = $state(0);
+
+  const CONTOUR_DASHES: ContourLineDash[] = ['solid', 'dash', 'dot', 'dashdot', 'longdash'];
+
+  function normalizeContourDash(value: unknown): ContourLineDash {
+    return CONTOUR_DASHES.includes(value as ContourLineDash)
+      ? (value as ContourLineDash)
+      : 'solid';
+  }
+
+  function clampContourLabelSize(value: unknown): number {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return 11;
+    return Math.min(24, Math.max(6, Math.round(num)));
+  }
 
   const tabs: Array<{ id: Tab; label: string; code: string; icon: any }> = [
     { id: 'interp', label: '插值', code: '01', icon: Grid3x3 },
@@ -289,6 +360,31 @@
 
   let showAux = $derived(pageMode === 'section' || Boolean(wot && wot.x.length > 0));
 
+  let curveDomain = $derived.by<MapDomain | null>(() => {
+    const g = grid;
+    if (!g || g.x.length < 2 || g.y.length < 2) return null;
+    const xmin = Math.min(...g.x);
+    const xmax = Math.max(...g.x);
+    const ymin = Math.min(...g.y);
+    const ymax = Math.max(...g.y);
+    if (![xmin, xmax, ymin, ymax].every(Number.isFinite)) return null;
+    return { xmin, xmax, ymin, ymax };
+  });
+
+  let curvesOwnerView = '';
+  let lastOverlayCurveCount = 0;
+  $effect(() => {
+    const viewId = activeViewId;
+    const count = overlayCurves.length;
+    if (viewId !== curvesOwnerView) {
+      curvesOwnerView = viewId;
+      lastOverlayCurveCount = count;
+      return;
+    }
+    if (count > lastOverlayCurveCount) showCurves = true;
+    lastOverlayCurveCount = count;
+  });
+
   let mapTitle = $derived.by(() => {
     if (resultLabel) return resultLabel;
     if (!map) return '等值线与曲面工作区';
@@ -310,6 +406,113 @@
     ].join('|');
   }
 
+  function mapStyleSignature(source: XyzDataset): string {
+    return [
+      levelExpression,
+      autoMode,
+      autoCount,
+      palette,
+      reverse,
+      fillEnabled,
+      showColorLegend,
+      labelDecimals,
+      labelExponential,
+      labelShadow,
+      lineColor,
+      lineWidth,
+      lineSmoothing,
+      rebuildNonce,
+      source.id,
+      source.xName,
+      source.xUnit,
+      source.yName,
+      source.yUnit,
+      source.zName,
+      source.zUnit,
+    ].join('\u001f');
+  }
+
+  function surfaceKey(
+    style: SurfaceStyle,
+    colorscale: Array<[number, string]>,
+    zmin: number,
+    zmax: number,
+    maxDim: number,
+  ) {
+    return JSON.stringify([style, colorscale, zmin, zmax, maxDim]);
+  }
+
+  function wotSignature(series: Series | null) {
+    return series ? JSON.stringify([series.name, series.x, series.y, series.labels]) : '';
+  }
+
+  function sameGrid(a: Grid | null | undefined, b: Grid | null | undefined) {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    if (a.nx !== b.nx || a.ny !== b.ny || a.x.length !== b.x.length || a.y.length !== b.y.length) {
+      return false;
+    }
+    for (let i = 0; i < a.x.length; i += 1) {
+      if (a.x[i] !== b.x[i]) return false;
+    }
+    for (let i = 0; i < a.y.length; i += 1) {
+      if (a.y[i] !== b.y[i]) return false;
+    }
+    if (a.z.length !== b.z.length) return false;
+    for (let i = 0; i < a.z.length; i += 1) {
+      const va = a.z[i];
+      const vb = b.z[i];
+      if (va === vb) continue;
+      if (typeof va !== 'number' || typeof vb !== 'number') return false;
+      if (Number.isNaN(va) && Number.isNaN(vb)) continue;
+      if (Math.abs(va - vb) > 1e-9) return false;
+    }
+    return true;
+  }
+
+  function setBoundedCache<T>(cache: Map<string, T>, key: string, value: T) {
+    cache.delete(key);
+    cache.set(key, value);
+    while (cache.size > VIEW_CACHE_LIMIT) {
+      const oldest = cache.keys().next().value as string | undefined;
+      if (!oldest || oldest === key) break;
+      cache.delete(oldest);
+    }
+  }
+
+  function cloneCurves(list: OverlayCurve[]): OverlayCurve[] {
+    // 显式字段 + untrack：避免对响应式代理逐元素展开触发 ownKeys 陷阱，
+    // 也避免外层 $effect 订阅到成千上万个点位字段信号。
+    return untrack(() =>
+      list.map((curve) => ({
+        id: curve.id,
+        name: curve.name,
+        points: curve.points.map((point) => ({
+          x: point.x,
+          y: point.y,
+          label: point.label,
+        })),
+        color: curve.color,
+        width: curve.width,
+        dash: curve.dash,
+        showMarkers: curve.showMarkers,
+        visible: curve.visible,
+        showLabels: curve.showLabels,
+      })),
+    );
+  }
+
+  function cloneOverlayPoints(list: OverlayPoint[]): OverlayPoint[] {
+    return untrack(() =>
+      list.map((point) => ({
+        x: point.x,
+        y: point.y,
+        size: point.size,
+        label: point.label,
+      })),
+    );
+  }
+
   function captureStyle(): ViewStyle {
     return {
       interpOptions: { ...interpOptions },
@@ -326,9 +529,22 @@
       lineColor,
       lineWidth,
       lineSmoothing,
+      lineDash,
+      showContourLabels,
+      contourLabelSize,
       connection,
       surfaceStyle: { ...surfaceStyle },
       viewMode,
+      overlayCurves: cloneCurves(overlayCurves),
+      showCurves,
+      overlayPoints: cloneOverlayPoints(overlayPoints),
+      showOverlay,
+      overlayMode,
+      overlayLabels,
+      overlayLegend,
+      overlayName,
+      showScatter,
+      showExtremes,
     };
   }
 
@@ -347,9 +563,23 @@
     lineColor = style.lineColor;
     lineWidth = style.lineWidth;
     lineSmoothing = style.lineSmoothing;
+    lineDash = normalizeContourDash(style.lineDash);
+    showContourLabels = style.showContourLabels !== false;
+    contourLabelSize = clampContourLabelSize(style.contourLabelSize);
     connection = style.connection;
     surfaceStyle = { ...style.surfaceStyle };
     viewMode = style.viewMode;
+    overlayCurves = cloneCurves(style.overlayCurves ?? []);
+    showCurves = Boolean(style.showCurves) && overlayCurves.length > 0;
+    overlayPoints = cloneOverlayPoints(style.overlayPoints ?? []);
+    showOverlay = Boolean(style.showOverlay) && overlayPoints.length > 0;
+    overlayMode = style.overlayMode ?? 'scatter';
+    overlayLabels = Boolean(style.overlayLabels);
+    overlayLegend = Boolean(style.overlayLegend);
+    overlayName = style.overlayName ?? '';
+    showScatter = Boolean(style.showScatter);
+    showExtremes = Boolean(style.showExtremes);
+    overlayText = '';
   }
 
   function defaultStyleFor(source: XyzDataset, base: ViewStyle): ViewStyle {
@@ -364,6 +594,16 @@
       autoCount: 10,
       labelDecimals: span > 100 ? 0 : 1,
       viewMode: '2d',
+      overlayCurves: [],
+      showCurves: false,
+      overlayPoints: [],
+      showOverlay: false,
+      overlayMode: 'scatter',
+      overlayLabels: false,
+      overlayLegend: false,
+      overlayName: '',
+      showScatter: false,
+      showExtremes: false,
     };
   }
 
@@ -385,7 +625,11 @@
     }
     if (removed.size > 0) {
       views = views.filter((view) => !removed.has(view.id));
-      for (const id of removed) operandCache.delete(id);
+      for (const id of removed) {
+        operandCache.delete(id);
+        mapCache.delete(id);
+        surfaceCache.delete(id);
+      }
     }
     return [...removed];
   }
@@ -399,6 +643,7 @@
     }
     activeViewId = id;
     interpSeq += 1;
+    surfaceSeq += 1;
     interpBusy = false;
     interpError = '';
     const source = datasets.find((item) => item.id === target.datasetId) ?? null;
@@ -408,9 +653,9 @@
     displayGrid = target.displayGrid ?? target.grid;
     hull = target.hull;
     resultLabel = target.kind === 'derived' ? target.resultLabel : '';
-    map = null;
+    map = mapCache.get(id)?.payload ?? null;
     mapError = '';
-    surface = null;
+    surface = surfaceCache.get(id)?.payload ?? null;
     sectionSeries = [];
     pageMode = 'map';
     pathMode = false;
@@ -425,6 +670,9 @@
       : [...datasets, next];
     operandCache.delete(next.id);
     wotCache.delete(next.id);
+    mapCache.delete(`src:${next.id}`);
+    surfaceCache.delete(`src:${next.id}`);
+    surfaceSeq += 1;
     removeDerivedViews(next.id);
     const style = defaultStyleFor(next, baseStyle);
     let sourceView = views.find(
@@ -454,6 +702,7 @@
     activeViewId = sourceView.id;
     dataset = next;
     applyStyle(style);
+    surfaceSeq += 1;
     interpBusy = false;
     interpError = '';
     grid = null;
@@ -590,7 +839,7 @@
       palette = name;
       rebuildNonce += 1;
     } catch (err) {
-      mapError = err instanceof Error ? err.message : String(err);
+      mapError = errorMessage(err);
     }
   }
 
@@ -622,7 +871,7 @@
       pageMode = 'section';
       sectionOpen = false;
     } catch (err) {
-      mapError = err instanceof Error ? err.message : String(err);
+      mapError = errorMessage(err);
     }
   }
 
@@ -634,7 +883,7 @@
       pageMode = 'section';
       sectionOpen = false;
     } catch (err) {
-      mapError = err instanceof Error ? err.message : String(err);
+      mapError = errorMessage(err);
     }
   }
 
@@ -725,6 +974,167 @@
     return dataset;
   }
 
+  function serializeOverlayPoints(points: OverlayPoint[]) {
+    return points
+      .map((point) => {
+        const size = point.size !== null && Number.isFinite(point.size) ? String(point.size) : '';
+        if (point.label) return `${point.x},${point.y},${size},${point.label}`;
+        return size ? `${point.x},${point.y},${size}` : `${point.x},${point.y}`;
+      })
+      .join('\n');
+  }
+
+  function openOverlayEditor() {
+    if (overlayPoints.length > 0) overlayText = serializeOverlayPoints(overlayPoints);
+    overlayOpen = true;
+  }
+
+  function applyOverlayPoints(points: OverlayPoint[], append = false) {
+    overlayPoints = append
+      ? [...overlayPoints, ...points].slice(0, 5000)
+      : points;
+    showOverlay = true;
+  }
+
+  function toggleOverlayCurve(id: string) {
+    overlayCurves = overlayCurves.map((curve) =>
+      curve.id === id ? { ...curve, visible: curve.visible === false } : curve,
+    );
+  }
+
+  function toggleOverlayCurveLabels(id: string) {
+    overlayCurves = overlayCurves.map((curve) =>
+      curve.id === id ? { ...curve, showLabels: !curve.showLabels } : curve,
+    );
+  }
+
+  function setOverlayCurveColor(id: string, color: string) {
+    overlayCurves = overlayCurves.map((curve) =>
+      curve.id === id ? { ...curve, color } : curve,
+    );
+  }
+
+  function removeOverlayCurve(id: string) {
+    overlayCurves = overlayCurves.filter((curve) => curve.id !== id);
+  }
+
+  function clearOverlay() {
+    overlayPoints = [];
+    showOverlay = false;
+    overlayLabels = false;
+    overlayLegend = false;
+    overlayName = '';
+    overlayText = '';
+  }
+
+  function closeView(viewId: string) {
+    const target = views.find((view) => view.id === viewId);
+    if (!target) return;
+    const contextDatasetId = target.datasetId;
+    const removed = new Set<string>([viewId]);
+    if (target.kind === 'source') {
+      for (const view of views) {
+        if (view.kind === 'source' && view.datasetId === target.datasetId) {
+          removed.add(view.id);
+        }
+      }
+    }
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const view of views) {
+        if (view.kind !== 'derived' || removed.has(view.id)) continue;
+        const dependsOnRemoved =
+          view.operandIds?.some(
+            (id) =>
+              removed.has(id) ||
+              (target.kind === 'source' && id === target.datasetId),
+          ) ||
+          (target.kind === 'source' && view.datasetId === target.datasetId);
+        if (dependsOnRemoved) {
+          removed.add(view.id);
+          changed = true;
+        }
+      }
+    }
+    const closingActive = Boolean(activeViewId) && removed.has(activeViewId);
+    if (activeViewId && !closingActive) {
+      const current = untrack(() => views.find((view) => view.id === activeViewId));
+      if (current) current.style = captureStyle();
+    }
+
+    const removedDatasetIds = new Set<string>();
+    for (const view of views) {
+      if (removed.has(view.id) && view.kind === 'source') {
+        removedDatasetIds.add(view.datasetId);
+      }
+    }
+    if (target.kind === 'source') removedDatasetIds.add(target.datasetId);
+
+    for (const id of removed) {
+      operandCache.delete(id);
+      mapCache.delete(id);
+      surfaceCache.delete(id);
+    }
+    for (const id of removedDatasetIds) {
+      operandCache.delete(id);
+      wotCache.delete(id);
+      mapCache.delete(`src:${id}`);
+      surfaceCache.delete(`src:${id}`);
+    }
+
+    const nextViews = views.filter((view) => !removed.has(view.id));
+    const nextDatasets = datasets.filter((item) => !removedDatasetIds.has(item.id));
+    views = nextViews;
+    datasets = nextDatasets;
+
+    if (!closingActive) return;
+
+    buildSeq += 1;
+    interpSeq += 1;
+    surfaceSeq += 1;
+    const nextView =
+      nextViews.find((view) => view.datasetId === contextDatasetId) ??
+      nextViews.find((view) => view.kind === 'source') ??
+      nextViews[0];
+    if (nextView) {
+      activeViewId = '';
+      activateView(nextView.id);
+      return;
+    }
+
+    activeViewId = '';
+    dataset = null;
+    grid = null;
+    displayGrid = null;
+    hull = [];
+    map = null;
+    surface = null;
+    wot = null;
+    resultLabel = '';
+    mapError = '';
+    mapBusy = false;
+    interpBusy = false;
+    interpError = '';
+    sectionSeries = [];
+    pageMode = 'map';
+    pathMode = false;
+    chartMode = 'contour';
+    activeTab = 'levels';
+    overlayCurves = [];
+    showCurves = false;
+    overlayPoints = [];
+    showOverlay = false;
+    overlayName = '';
+    overlayText = '';
+    showExtremes = false;
+    showScatter = false;
+    mapCache.clear();
+    surfaceCache.clear();
+    operandCache.clear();
+    wotCache.clear();
+  }
+
   function applyMapOp(result: MapOpResult, label: string, meta: MapOpMeta) {
     if (activeViewId) {
       const current = untrack(() => views.find((view) => view.id === activeViewId));
@@ -738,6 +1148,16 @@
       autoMode: 'standard',
       autoCount: 10,
       levelExpression: '',
+      overlayCurves: [],
+      showCurves: false,
+      overlayPoints: [],
+      showOverlay: false,
+      overlayMode: 'scatter',
+      overlayLabels: false,
+      overlayLegend: false,
+      overlayName: '',
+      showScatter: false,
+      showExtremes: false,
     };
     const context = contextDatasetForOperand(meta.operandIds[0]);
     const id = `derived:${++derivedSeq}`;
@@ -760,6 +1180,8 @@
       displayGrid: result.displayGrid,
       hull: result.hull,
     });
+    mapCache.delete(id);
+    surfaceCache.delete(id);
     activateView(id);
     activeTab = 'levels';
   }
@@ -808,8 +1230,8 @@
   }
 
   function styleFromSaved(saved: SavedProject['maps'][number]): ViewStyle {
-    const nx = Math.min(1000, Math.max(100, saved.interp.nx));
-    const ny = Math.min(1000, Math.max(100, saved.interp.ny));
+    const nx = Math.min(2000, Math.max(2, saved.interp.nx));
+    const ny = Math.min(2000, Math.max(2, saved.interp.ny));
     return {
       interpOptions: {
         ...saved.interp,
@@ -830,9 +1252,22 @@
       lineColor: saved.lineColor,
       lineWidth: saved.lineWidth,
       lineSmoothing: saved.lineSmoothing,
+      lineDash: normalizeContourDash(saved.lineDash),
+      showContourLabels: saved.showContourLabels !== false,
+      contourLabelSize: clampContourLabelSize(saved.contourLabelSize),
       connection: saved.connection,
       surfaceStyle: { ...saved.surfaceStyle },
       viewMode: saved.viewMode,
+      overlayCurves: cloneCurves(saved.overlayCurves ?? []),
+      showCurves: Boolean(saved.showCurves) && (saved.overlayCurves?.length ?? 0) > 0,
+      overlayPoints: cloneOverlayPoints(saved.overlayPoints ?? []),
+      showOverlay: Boolean(saved.showOverlay) && (saved.overlayPoints?.length ?? 0) > 0,
+      overlayMode: saved.overlayMode ?? 'scatter',
+      overlayLabels: Boolean(saved.overlayLabels),
+      overlayLegend: Boolean(saved.overlayLegend),
+      overlayName: saved.overlayName ?? '',
+      showScatter: Boolean(saved.showScatter),
+      showExtremes: Boolean(saved.showExtremes),
     };
   }
 
@@ -875,9 +1310,22 @@
         lineColor: style.lineColor,
         lineWidth: style.lineWidth,
         lineSmoothing: style.lineSmoothing,
+        lineDash: style.lineDash,
+        showContourLabels: style.showContourLabels,
+        contourLabelSize: style.contourLabelSize,
         connection: style.connection,
         surfaceStyle: style.surfaceStyle,
         viewMode: style.viewMode,
+        overlayCurves: cloneCurves(style.overlayCurves ?? []),
+        showCurves: Boolean(style.showCurves),
+        overlayPoints: cloneOverlayPoints(style.overlayPoints ?? []),
+        showOverlay: Boolean(style.showOverlay),
+        overlayMode: style.overlayMode ?? 'scatter',
+        overlayLabels: Boolean(style.overlayLabels),
+        overlayLegend: Boolean(style.overlayLegend),
+        overlayName: style.overlayName ?? '',
+        showScatter: Boolean(style.showScatter),
+        showExtremes: Boolean(style.showExtremes),
       });
     }
     const manifest: SavedProject = {
@@ -919,10 +1367,13 @@
     if (loaded.length === 0) throw new Error('工程没有数据集');
     interpSeq += 1;
     buildSeq += 1;
+    surfaceSeq += 1;
     interpBusy = false;
     interpError = '';
     operandCache.clear();
     wotCache.clear();
+    mapCache.clear();
+    surfaceCache.clear();
     const baseStyle = captureStyle();
     const nextViews: MapView[] = [];
     for (const saved of manifest.maps ?? []) {
@@ -1007,7 +1458,9 @@
 
   async function handleExport(format: ExportFormat, path: string) {
     try {
-      const plots = Array.from(document.querySelectorAll('.js-plotly-plot')) as any[];
+      const plots = Array.from(document.querySelectorAll('.js-plotly-plot')).filter(
+        (node) => (node as HTMLElement).offsetParent !== null,
+      ) as any[];
       const node = pageMode === 'section' ? plots.at(-1) : plots[0];
       if (!node) throw new Error('当前页面没有可导出的图表');
       let dataUrl = await (Plotly as any).toImage(node, {
@@ -1025,7 +1478,8 @@
       }
       await writeExport(path, dataUrl);
     } catch (err) {
-      mapError = err instanceof Error ? err.message : String(err);
+      mapError = errorMessage(err);
+      throw err;
     }
   }
 
@@ -1048,8 +1502,11 @@
     const id = activeViewId;
     const style = captureStyle();
     if (!id) return;
-    const view = untrack(() => views.find((item) => item.id === id));
-    if (view && view.style !== style) view.style = style;
+    // 只在 untrack 内写回 view.style：避免读取刚要写入的 view.style 信号而自我触发。
+    untrack(() => {
+      const view = views.find((item) => item.id === id);
+      if (view) view.style = style;
+    });
   });
 
   $effect(() => {
@@ -1089,7 +1546,7 @@
       })
       .catch((err) => {
         if (seq !== interpSeq) return;
-        interpError = err instanceof Error ? err.message : String(err);
+        interpError = errorMessage(err);
         const target = views.find((item) => item.id === viewId);
         if (target) {
           target.grid = null;
@@ -1128,34 +1585,54 @@
         if (dataset?.id === id) wot = series;
       })
       .catch((err) => {
-        mapError = err instanceof Error ? err.message : String(err);
+        mapError = errorMessage(err);
       });
   });
 
   $effect(() => {
+    const requestSeq = ++surfaceSeq;
     if (!dataset || !map || viewMode !== '3d') return;
     const current = grid;
     if (!current) return;
+    const viewId = activeViewId;
     const style = surfaceStyle;
     const colorscale = map.colorscale;
     const zmin = map.zmin;
     const zmax = map.zmax;
+    const key = surfaceKey(style, colorscale, zmin, zmax, renderMaxDim);
+    const cached = viewId ? surfaceCache.get(viewId) : undefined;
+    if (cached && sameGrid(cached.grid, current) && cached.styleKey === key) {
+      surface = cached.payload;
+      return;
+    }
+    if (viewId) surfaceCache.delete(viewId);
     buildSurface({
       grid: current,
       style,
       colorscale,
       zmin,
       zmax,
+      maxDim: renderMaxDim,
     })
       .then((next) => {
+        if (requestSeq !== surfaceSeq) return;
         surface = next;
+        if (viewId) {
+          setBoundedCache(surfaceCache, viewId, {
+            payload: next,
+            grid: current,
+            styleKey: key,
+          });
+        }
       })
       .catch((err) => {
-        mapError = err instanceof Error ? err.message : String(err);
+        if (requestSeq !== surfaceSeq) return;
+        mapError = errorMessage(err);
       });
   });
 
   $effect(() => {
+    const requestSeq = ++buildSeq;
     if (!dataset || !grid) {
       mapBusy = false;
       return;
@@ -1181,7 +1658,24 @@
     const currentHull = hull;
     const source = dataset;
     const wotSeries = wot;
-    const seq = ++buildSeq;
+    const viewId = activeViewId;
+    const styleKey = mapStyleSignature(source);
+    const hullKey = JSON.stringify(currentHull);
+    const wotKey = wotSignature(wotSeries);
+    const cached = viewId ? mapCache.get(viewId) : undefined;
+    if (
+      cached &&
+      sameGrid(cached.grid, current) &&
+      cached.hullKey === hullKey &&
+      cached.wotKey === wotKey &&
+      cached.styleKey === styleKey
+    ) {
+      map = cached.payload;
+      mapBusy = false;
+      mapError = '';
+      return;
+    }
+    if (viewId) mapCache.delete(viewId);
     mapBusy = true;
     mapError = '';
     const timer = setTimeout(async () => {
@@ -1213,14 +1707,23 @@
             : [],
           wotLabels: wotSeries?.labels ?? [],
         });
-        if (seq !== buildSeq) return;
+        if (requestSeq !== buildSeq) return;
         map = result;
+        if (viewId) {
+          setBoundedCache(mapCache, viewId, {
+            payload: result,
+            grid: current,
+            hullKey,
+            wotKey,
+            styleKey,
+          });
+        }
         paletteNames = [...new Set([...paletteNames, ...result.paletteNames])];
       } catch (err) {
-        if (seq !== buildSeq) return;
-        mapError = err instanceof Error ? err.message : String(err);
+        if (requestSeq !== buildSeq) return;
+        mapError = errorMessage(err);
       } finally {
-        if (seq === buildSeq) mapBusy = false;
+        if (requestSeq === buildSeq) mapBusy = false;
       }
     }, 120);
     return () => clearTimeout(timer);
@@ -1349,7 +1852,7 @@
             <Scissors size={14} strokeWidth={1.8} aria-hidden="true" />
             截面
           </button>
-          <button class="btn-secondary" disabled={operandChoices.length < 2} onclick={() => (opOpen = true)} title="两幅地图之间的差值等代数运算">
+          <button class="btn-secondary" disabled={operandChoices.length < 2} onclick={() => (opOpen = true)} title="两幅地图代数运算与效率折算组合">
             <Calculator size={14} strokeWidth={1.8} aria-hidden="true" />
             数据运算
           </button>
@@ -1382,32 +1885,47 @@
           >
             {#each views as view}
               {@const isActive = view.id === activeViewId}
-              <button
-                class="inline-flex h-8 max-w-[230px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-all {isActive
+              <div
+                class="inline-flex h-8 max-w-[258px] shrink-0 items-center rounded-lg border text-[11px] font-medium transition-all {isActive
                   ? 'border-primary/40 bg-primary/10 text-primary shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
                   : 'border-border bg-background text-muted-foreground hover:border-input hover:text-foreground'}"
-                role="tab"
-                aria-selected={isActive}
-                aria-label={`切换到图件 ${view.name}`}
-                title={view.kind === 'derived'
-                  ? `${view.resultLabel} · 派生图 · 点击切换`
-                  : `${view.name} · 原始图 · 点击切换`}
-                onclick={() => activateView(view.id)}
               >
-                {#if view.kind === 'derived'}
-                  <Calculator size={13} strokeWidth={1.9} aria-hidden="true" />
-                {:else}
-                  <MapIcon size={13} strokeWidth={1.9} aria-hidden="true" />
-                {/if}
-                <span class="truncate">{view.name}</span>
-                <span class="shrink-0 rounded px-1 py-px text-[9px] font-semibold {isActive
-                  ? 'bg-primary/15 text-primary'
-                  : view.kind === 'derived'
-                    ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
-                    : 'bg-muted text-muted-foreground'}">
-                  {view.kind === 'derived' ? '差值' : '原始'}
-                </span>
-              </button>
+                <button
+                  class="inline-flex h-full min-w-0 items-center gap-1.5 rounded-l-lg pl-2.5 pr-1.5"
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-label={`切换到图件 ${view.name}`}
+                  title={view.kind === 'derived'
+                    ? `${view.resultLabel} · 派生图 · 点击切换`
+                    : `${view.name} · 原始图 · 点击切换`}
+                  onclick={() => activateView(view.id)}
+                >
+                  {#if view.kind === 'derived'}
+                    <Calculator size={13} strokeWidth={1.9} aria-hidden="true" />
+                  {:else}
+                    <MapIcon size={13} strokeWidth={1.9} aria-hidden="true" />
+                  {/if}
+                  <span class="truncate">{view.name}</span>
+                  <span class="shrink-0 rounded px-1 py-px text-[9px] font-semibold {isActive
+                    ? 'bg-primary/15 text-primary'
+                    : view.kind === 'derived'
+                      ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                      : 'bg-muted text-muted-foreground'}">
+                    {view.kind === 'derived' ? '派生' : '原始'}
+                  </span>
+                </button>
+                <button
+                  class="flex h-full items-center rounded-r-lg px-1.5 opacity-60 transition-colors hover:bg-destructive/10 hover:text-destructive hover:opacity-100"
+                  aria-label={`关闭图件 ${view.name}`}
+                  title={view.kind === 'derived' ? '关闭派生图' : '关闭原始图及其派生图'}
+                  onclick={(event) => {
+                    event.stopPropagation();
+                    closeView(view.id);
+                  }}
+                >
+                  <X size={12} strokeWidth={2} aria-hidden="true" />
+                </button>
+              </div>
             {/each}
             {#if views.length === 0}
               <span class="text-[11px] text-muted-foreground">尚未导入图件</span>
@@ -1449,7 +1967,7 @@
     </header>
 
     <div class="mx-auto grid w-full max-w-[1720px] flex-1 content-start gap-4 px-4 py-4 sm:px-5 xl:grid-cols-[336px_minmax(0,1fr)]">
-      {#if chartMode === 'contour'}
+      <div class={chartMode === 'contour' ? 'contents' : 'hidden'}>
       <aside class="ui-card order-2 flex min-h-0 flex-col overflow-hidden xl:order-1" style="height: calc(100vh - 140px); min-height: 660px;">
         <div class="shrink-0 border-b border-border px-4 py-4">
           <div class="flex items-start justify-between gap-3">
@@ -1499,10 +2017,30 @@
               bind:lineColor
               bind:lineWidth
             bind:lineSmoothing
+            bind:lineDash
+            bind:showContourLabels
+            bind:contourLabelSize
             bind:connection
             bind:showScatter
             bind:showExtremes
+            bind:showOverlay
+            bind:overlayMode
+            bind:overlayLabels
+            bind:overlayLegend
+            overlayCount={overlayPoints.length}
+            {overlayName}
+            onOpenOverlay={openOverlayEditor}
+            onClearOverlay={clearOverlay}
+            bind:showCurves
+            curveCount={overlayCurves.length}
+            curves={overlayCurves}
+            onOpenCurves={() => (curvesOpen = true)}
+            onToggleCurve={toggleOverlayCurve}
+            onToggleCurveLabels={toggleOverlayCurveLabels}
+            onCurveColor={setOverlayCurveColor}
+            onRemoveCurve={removeOverlayCurve}
             hasScatterPoints={activeView?.kind === 'source' && (dataset?.points.length ?? 0) > 0}
+            hasExtremePoints={Boolean(grid && grid.z.some((value) => Number.isFinite(value)))}
             levels={map?.levels ?? []}
             busy={mapBusy}
           />
@@ -1524,7 +2062,7 @@
               <header class="panel-heading">
                 <div>
                   <p class="eyebrow">Derived Grid · 派生网格</p>
-                  <h2 class="panel-title mt-1">当前为差值 / 运算图件</h2>
+                  <h2 class="panel-title mt-1">当前为派生图件</h2>
                   <p class="panel-desc">网格来自两幅图数据域交集与重采样，不在此处重新插值；切换回原始图可调整网格。</p>
                 </div>
                 <span class="chip-accent">派生</span>
@@ -1549,7 +2087,7 @@
                 </div>
               </div>
               <p class="text-[11px] leading-5 text-muted-foreground">
-                可继续在“等值线”“颜色”“曲面”页签调整该派生结果的显示；也可以再次打开“数据运算”，把当前差值结果继续与另一幅图运算。
+                可继续在“等值线”“颜色”“曲面”页签调整该派生结果的显示；也可以再次打开“数据运算”，把当前派生结果继续与另一幅图运算。
               </p>
             </section>
           {:else if dataset?.matrix}
@@ -1623,7 +2161,7 @@
               </div>
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
-                  <p class="eyebrow">{pageMode === 'section' ? 'Section Dock' : activeView?.kind === 'derived' ? 'Derived Map · 差值 / 运算结果' : 'Contour Canvas · 2D / 3D'}</p>
+                  <p class="eyebrow">{pageMode === 'section' ? 'Section Dock' : activeView?.kind === 'derived' ? 'Derived Map · 派生结果' : 'Contour Canvas · 2D / 3D'}</p>
                   {#if grid}
                     <span class="rounded-full border border-border bg-muted/50 px-1.5 py-px font-mono text-[9px] text-muted-foreground">{grid.nx} × {grid.ny}</span>
                   {/if}
@@ -1634,6 +2172,23 @@
               </div>
             </div>
             <div class="flex shrink-0 items-center gap-2">
+              <label
+                class="flex items-center gap-1.5 text-[11px] text-muted-foreground"
+                title="2D 等值线与 3D 曲面的显示采样上限；原始网格不做降采样"
+              >
+                <span class="hidden xl:inline">显示网格</span>
+                <select
+                  id="render-max-dim"
+                  class="field-input h-7 w-auto px-2 py-0 text-[11px]"
+                  aria-label="显示网格精度"
+                  bind:value={renderMaxDim}
+                >
+                  <option value={180}>180 · 流畅</option>
+                  <option value={360}>360 · 高清</option>
+                  <option value={600}>600 · 超清</option>
+                  <option value={0}>原始网格</option>
+                </select>
+              </label>
               {#if mapBusy || interpBusy}
                 <span class="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/60 px-2.5 py-1 text-[10px] font-medium text-muted-foreground">
                   <span class="h-3 w-3 animate-spin rounded-full border-[1.5px] border-primary/30 border-t-primary"></span>
@@ -1667,13 +2222,25 @@
               <div class="h-full rounded-xl bg-background">
                 <MapPlot
                   payload={map}
+                  contourDash={lineDash}
+                  contourShowLabels={showContourLabels}
+                  contourLabelSize={contourLabelSize}
+                  {renderMaxDim}
                   {surface}
                   {viewMode}
                   {pathMode}
                   loading={mapBusy && !map}
+                  active={chartMode === 'contour'}
                   scatterPoints={activeView?.kind === 'source' ? (dataset?.points ?? []) : []}
                   {showScatter}
                   {showExtremes}
+                  {overlayPoints}
+                  {showOverlay}
+                  {overlayMode}
+                  {overlayLabels}
+                  {overlayLegend}
+                  {overlayCurves}
+                  {showCurves}
                   onPathClick={handlePathClick}
                   onPathEnd={endPath}
                 />
@@ -1725,14 +2292,16 @@
           </div>
         {/if}
       </section>
-      {:else}
+      </div>
+      <div class={chartMode === 'xy' ? 'contents' : 'hidden'}>
         <XYWorkspace
           {dataset}
           {wot}
           {sectionSeries}
+          active={chartMode === 'xy'}
           onOpenRoadmap={() => (roadmapOpen = true)}
         />
-      {/if}
+      </div>
     </div>
   </main>
 </div>
@@ -1766,4 +2335,18 @@
 />
 <RoadmapDialog bind:open={roadmapOpen} />
 <DataBrowserDialog bind:open={browserOpen} {dataset} />
+<OverlayLayerDialog
+  bind:open={overlayOpen}
+  bind:text={overlayText}
+  bind:name={overlayName}
+  pointCount={overlayPoints.length}
+  onApply={applyOverlayPoints}
+  onClear={clearOverlay}
+/>
+<CurveOverlayDialog
+  bind:open={curvesOpen}
+  bind:curves={overlayCurves}
+  domain={curveDomain}
+  {grid}
+/>
 <MetadataDialog bind:open={metaOpen} {dataset} onApply={applyDatasetMetadata} />

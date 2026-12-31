@@ -1,4 +1,8 @@
 use crate::analysis::colorscale::{list_user_colormaps, save_user_colormap};
+use crate::analysis::efficiency::{
+    EfficiencyCombineRequest, combine_efficiency as do_combine_efficiency,
+};
+use crate::analysis::formula::{FormulaCombineRequest, combine_by_formula as do_combine_by_formula};
 use crate::analysis::grid::{InterpOptions, InterpResult, interpolate_result, matrix_grid as do_matrix_grid};
 use crate::analysis::hull::validate_wot_marks;
 use crate::analysis::limits::{
@@ -6,6 +10,9 @@ use crate::analysis::limits::{
 };
 use crate::analysis::map_ops::{MapOp, MapOpResult, MapOperand, OpType, map_op as do_map_op};
 use crate::analysis::map_view::build_map_view;
+use crate::analysis::optimal::{
+    OptimalCurveRequest, OptimalCurveResult, extract_optimal_curve as do_extract_optimal_curve,
+};
 use crate::analysis::section::{
     CurveMode, SectionAxis, const_section as do_const_section, curve_section as do_curve_section,
 };
@@ -18,7 +25,7 @@ use crate::core::map_payload::{MapBuildRequest, MapPlotPayload, SurfacePayload, 
 use crate::core::model::{AutoMode, Grid, Series, XyzDataset, XyzMatrix, XyzPoint};
 use crate::io::map_import::{
     ImportOptions, MatrixImportOptions, import_map as do_import_map,
-    import_matrix as do_import_matrix, preview_file as do_preview_file,
+    import_matrix as do_import_matrix, preview_file as do_preview_file, read_text,
 };
 use crate::io::project_io::{
     ProjectBundle, ProjectFile, load_project as do_load_project, save_project as do_save_project,
@@ -26,6 +33,14 @@ use crate::io::project_io::{
 };
 use std::collections::BTreeMap;
 use std::path::Path;
+
+#[tauri::command]
+pub fn read_text_file(path: String) -> AppResult<String> {
+    if path.trim().is_empty() {
+        return Err(AppError::new("文件路径不能为空"));
+    }
+    read_text(Path::new(&path))
+}
 
 #[tauri::command]
 pub fn preview_file(path: String, limit: Option<usize>) -> AppResult<Vec<String>> {
@@ -103,6 +118,21 @@ pub fn smooth_series(
     polyorder: usize,
 ) -> AppResult<Series> {
     do_smooth_series(&series, method, window, polyorder)
+}
+
+#[tauri::command]
+pub fn combine_efficiency_maps(request: EfficiencyCombineRequest) -> AppResult<MapOpResult> {
+    do_combine_efficiency(&request)
+}
+
+#[tauri::command]
+pub fn combine_by_formula(request: FormulaCombineRequest) -> AppResult<MapOpResult> {
+    do_combine_by_formula(&request)
+}
+
+#[tauri::command]
+pub fn extract_optimal_curve(request: OptimalCurveRequest) -> AppResult<OptimalCurveResult> {
+    do_extract_optimal_curve(&request)
 }
 
 #[tauri::command]

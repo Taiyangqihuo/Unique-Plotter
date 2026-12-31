@@ -11,6 +11,7 @@
     XyzDataset,
   } from '$lib/api/types';
   import AxisMetaEditor from '$lib/components/AxisMetaEditor.svelte';
+  import { errorMessage } from '$lib/errors';
   import { cloneLabels, presetLabels, type AxisLabels } from '$lib/units';
 
   type FileWithPath = File & { path?: string };
@@ -163,12 +164,28 @@
       if (seq !== previewSeq) return;
       preview = lines;
       previewPath = normalized;
+      if (inputKind === 'scatter' && lines.length > 0) {
+        const sample =
+          lines.find((line) => /[\t;,]/.test(line)) ??
+          lines.find((line) => line.trim().length > 0) ??
+          '';
+        const resolved = separator === 'auto' ? detectSeparator(sample) : separator;
+        const numericRow = lines.findIndex((line) => {
+          const cells = splitPreviewLine(line, resolved);
+          if (cells.length < 2) return false;
+          return cells.slice(0, 2).every((cell) => {
+            const text = cell.trim().replace(',', '.');
+            return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?%?$/.test(text) && Number.isFinite(Number(text.replace(/%$/, '')));
+          });
+        });
+        if (numericRow >= 0 && numericRow <= 10) headerRows = numericRow;
+      }
       if (lines.length === 0) error = '文件为空，没有可预览的内容';
     } catch (err) {
       if (seq !== previewSeq) return;
       preview = [];
       previewPath = '';
-      error = err instanceof Error ? err.message : String(err);
+      error = errorMessage(err);
     } finally {
       if (seq === previewSeq) previewBusy = false;
     }
@@ -190,7 +207,7 @@
       path = normalizePath(selected);
       await refreshPreview();
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      error = errorMessage(err);
     }
   }
 
@@ -201,8 +218,10 @@
   onMount(() => {
     let disposed = false;
     if (isTauri()) {
-      getCurrentWebview()
-        .onDragDropEvent((event) => {
+      // 用 Promise 链包裹，确保 getCurrentWebview() 同步抛错也会进入 catch；
+      // 拖拽监听失败属于非关键能力，静默降级而不阻塞弹窗文件选择。
+      Promise.resolve()
+        .then(() => getCurrentWebview().onDragDropEvent((event) => {
           const payload = event.payload as { type?: string; paths?: string[] };
           if (payload.type === 'enter' || payload.type === 'over') {
             dragActive = true;
@@ -220,14 +239,12 @@
           resetPreview();
           path = normalizePath(chosen);
           void refreshPreview();
-        })
+        }))
         .then((unlisten) => {
           if (disposed) unlisten();
           else unlistenDrop = unlisten;
         })
-        .catch((err) => {
-          error = err instanceof Error ? err.message : String(err);
-        });
+        .catch(() => undefined);
     }
     return () => {
       disposed = true;
@@ -292,7 +309,7 @@
       onImported(dataset);
       open = false;
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      error = errorMessage(err);
     } finally {
       busy = false;
     }

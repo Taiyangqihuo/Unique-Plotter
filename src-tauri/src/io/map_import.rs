@@ -1,5 +1,6 @@
 use crate::core::error::{AppError, AppResult};
 use crate::core::model::{Extent, WotMark, XyzDataset, XyzMatrix, XyzPoint};
+use encoding_rs::GB18030;
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
@@ -143,7 +144,12 @@ fn parse_number(field: Field<'_>, decimal: Dec) -> Option<f64> {
         Dec::Comma => field.text.replace(',', "."),
         Dec::Dot | Dec::Auto => field.text.to_string(),
     };
-    text.parse::<f64>().ok().filter(|v| v.is_finite())
+    let cleaned = text
+        .trim()
+        .trim_end_matches('%')
+        .trim_end_matches('％')
+        .trim();
+    cleaned.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
 fn parse_wot(field: Field<'_>) -> Option<WotMark> {
@@ -237,13 +243,39 @@ fn dataset_id(source_name: &str) -> String {
     format!("ds_{:x}", hasher.finish())
 }
 
+fn decode_text(bytes: &[u8]) -> AppResult<String> {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return Ok(text.to_string());
+    }
+    let (text, _, had_errors) = GB18030.decode(bytes);
+    if had_errors {
+        return Err(AppError::new(
+            "文件编码无法识别：请使用 UTF-8 或 GBK / GB18030 编码的文本文件",
+        ));
+    }
+    Ok(text.into_owned())
+}
+
+const MAX_TEXT_FILE_BYTES: u64 = 512 * 1024 * 1024;
+
+pub fn read_text(path: &Path) -> AppResult<String> {
+    let meta = fs::metadata(path)?;
+    if meta.len() > MAX_TEXT_FILE_BYTES {
+        return Err(AppError::new(
+            "文件超过 512 MB，请截取需要的数据段后再导入",
+        ));
+    }
+    let bytes = fs::read(path)?;
+    decode_text(&bytes)
+}
+
 pub fn preview_file(path: &Path, limit: usize) -> AppResult<Vec<String>> {
-    let content = fs::read_to_string(path)?;
+    let content = read_text(path)?;
     Ok(content.lines().take(limit).map(str::to_string).collect())
 }
 
 pub fn import_map(path: &Path, opts: ImportOptions) -> AppResult<XyzDataset> {
-    let content = fs::read_to_string(path)?;
+    let content = read_text(path)?;
     let lines: Vec<&str> = content.lines().collect();
     if lines.is_empty() {
         return Err(AppError::new("数据文件为空"));
@@ -404,7 +436,12 @@ fn parse_matrix_number(field: Field<'_>, decimal: Dec) -> Option<f64> {
         Dec::Comma => text.replace(',', "."),
         Dec::Dot | Dec::Auto => text.to_string(),
     };
-    parsed.parse::<f64>().ok().filter(|v| v.is_finite())
+    let cleaned = parsed
+        .trim()
+        .trim_end_matches('%')
+        .trim_end_matches('％')
+        .trim();
+    cleaned.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
 fn clean_label(raw: &str, fallback: &str) -> String {
@@ -419,7 +456,7 @@ fn clean_label(raw: &str, fallback: &str) -> String {
 /// 导入矩阵表格：首行为 X 坐标（可带左上角标签或空白），首列为 Y 坐标，内部单元格为 Z。
 /// 支持首行直接从第一个字段开始写 X 坐标的纯表格。
 pub fn import_matrix(path: &Path, opts: &MatrixImportOptions) -> AppResult<XyzDataset> {
-    let content = fs::read_to_string(path)?;
+    let content = read_text(path)?;
     let lines: Vec<&str> = content
         .lines()
         .map(str::trim)
@@ -636,6 +673,27 @@ mod tests {
     }
 
     #[test]
+    fn decodes_gbk_and_parses_percent_efficiency_csv() {
+        let field = unquote("52.23%");
+        assert_eq!(parse_number(field, Dec::Dot), Some(52.23));
+        assert_eq!(parse_number(unquote("88.5％"), Dec::Dot), Some(88.5));
+
+        let path = fixture("DHT21 系统效率map 20220426.csv");
+        let head = preview_file(&path, 2).unwrap();
+        assert_eq!(head[0], "n,扭矩,系统效率");
+        let dataset = import_map(&path, ImportOptions::default()).unwrap();
+        assert_eq!(dataset.points.len(), 262);
+        assert_eq!(dataset.x_name, "n");
+        assert_eq!(dataset.y_name, "扭矩");
+        assert_eq!(dataset.z_name, "系统效率");
+        assert_eq!(dataset.points[0].x, 500.0);
+        assert!((dataset.points[0].y - 210.48).abs() < 1e-9);
+        assert!((dataset.points[0].z - 52.23).abs() < 1e-9);
+        assert!((dataset.points[1].z - 53.06).abs() < 1e-9);
+        assert!((dataset.extent.zmax - 95.64).abs() < 1e-9);
+    }
+
+    #[test]
     fn imports_matrix_table_without_interpolation() {
         let opts = MatrixImportOptions {
             x_name: "转速".into(),
@@ -673,5 +731,21 @@ mod tests {
         assert!(matrix.z[5].is_nan());
         assert_eq!(ds.points.len(), 4);
         let _ = fs::remove_file(tmp);
+    }
+
+    #[test]
+    fn read_text_loads_beyond_twenty_thousand_lines() {
+        let path = std::env::temp_dir().join(format!(
+            "unique_plotter_long_curve_{}.csv",
+            std::process::id()
+        ));
+        let mut content = String::from("x,y,z\n");
+        for i in 0..25_000 {
+            content.push_str(&format!("{},{}\n", 1000 + i, 30 + (i % 50)));
+        }
+        fs::write(&path, content).unwrap();
+        let text = read_text(&path).unwrap();
+        assert_eq!(text.lines().count(), 25_001);
+        let _ = fs::remove_file(&path);
     }
 }

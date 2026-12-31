@@ -1,30 +1,61 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import Plotly from 'plotly.js-dist-min';
-  import type { MapPlotPayload, SurfacePayload } from '$lib/api/types';
+  import type {
+    ContourLineDash,
+    MapPlotPayload,
+    OverlayCurve,
+    SurfacePayload,
+  } from '$lib/api/types';
 
   const plotly = Plotly as any;
+
 
   let {
     payload,
     surface = null,
     viewMode = '2d',
+    contourDash = 'solid',
+    contourShowLabels = true,
+    contourLabelSize = 11,
+    renderMaxDim = 180,
     pathMode = false,
     loading = false,
+    active = true,
     scatterPoints = [],
     showScatter = false,
     showExtremes = false,
+    overlayPoints = [],
+    showOverlay = false,
+    overlayMode = 'scatter',
+    overlayLabels = false,
+    overlayLegend = false,
+    overlayCurves = [],
+    showCurves = false,
     onPathClick,
     onPathEnd,
   }: {
     payload: MapPlotPayload | null;
     surface?: SurfacePayload | null;
     viewMode?: '2d' | '3d';
+    contourDash?: ContourLineDash;
+    contourShowLabels?: boolean;
+    contourLabelSize?: number;
+    /** 2D 显示网格最大维度；0 表示原始网格不降采样。 */
+    renderMaxDim?: number;
     pathMode?: boolean;
     loading?: boolean;
+    active?: boolean;
     scatterPoints?: Array<{ x: number; y: number; z: number }>;
     showScatter?: boolean;
     showExtremes?: boolean;
+    overlayPoints?: Array<{ x: number; y: number; size: number | null; label: string | null }>;
+    showOverlay?: boolean;
+    overlayMode?: 'scatter' | 'bubble';
+    overlayLabels?: boolean;
+    overlayLegend?: boolean;
+    overlayCurves?: OverlayCurve[];
+    showCurves?: boolean;
     onPathClick?: (x: number, y: number) => void;
     onPathEnd?: () => void;
   } = $props();
@@ -32,6 +63,7 @@
   let container = $state<HTMLDivElement | null>(null);
   let mounted = $state(false);
   let hoverSuppressed = false;
+  let activeNow = true;
 
   function pointInPolygon(x: number, y: number, polygon: Array<[number, number]>) {
     let inside = false;
@@ -73,24 +105,47 @@
     }
   }
 
-  function zMatrix(value: MapPlotPayload) {
-    const cells = value.grid.z.map((v) => (v === null || Number.isNaN(v) ? null : v));
-    return Array.from({ length: value.grid.ny }, (_, row) =>
-      Array.from({ length: value.grid.nx }, (_, col) => cells[row * value.grid.nx + col]),
+  function renderGrid(value: MapPlotPayload) {
+    const grid = value.grid;
+    const factor = renderMaxDim > 0 ? Math.min(1, renderMaxDim / Math.max(grid.nx, grid.ny)) : 1;
+    const axisIndices = (size: number) => {
+      if (factor >= 1) return Array.from({ length: size }, (_, index) => index);
+      const count = Math.max(2, Math.round(size * factor));
+      return Array.from({ length: count }, (_, k) =>
+        Math.round((k * (size - 1)) / (count - 1)),
+      );
+    };
+    const cols = axisIndices(grid.nx);
+    const rows = axisIndices(grid.ny);
+    const z = rows.map((row) =>
+      cols.map((col) => {
+        const cell = grid.z[row * grid.nx + col];
+        return cell === null || Number.isNaN(cell) ? null : cell;
+      }),
     );
+    return {
+      x: cols.map((col) => grid.x[col]),
+      y: rows.map((row) => grid.y[row]),
+      z,
+    };
   }
 
   function labelFont(value: MapPlotPayload) {
+    const size = Number.isFinite(contourLabelSize)
+      ? Math.min(24, Math.max(6, Math.round(contourLabelSize)))
+      : 11;
     return {
-      size: 11,
+      size,
       color: value.line.color,
       ...(value.labelShadow ? { shadow: 'auto' } : {}),
     };
   }
 
   function colorbar(value: MapPlotPayload) {
+    const bands = value.bands.filter((band) => band.hi > band.lo);
     return {
-      tickvals: value.levels,
+      tickmode: 'array',
+      tickvals: bands.slice(0, -1).map((band) => band.hi),
       tickformat: value.labelFormat,
       title: { text: `${value.zName} [${value.zUnit}]`, side: 'right' },
       orientation: 'v',
@@ -124,16 +179,15 @@
     ];
   }
 
-  function common(value: MapPlotPayload) {
+  function common(value: MapPlotPayload, grid: ReturnType<typeof renderGrid>) {
     return {
-      x: value.grid.x,
-      y: value.grid.y,
-      z: zMatrix(value),
+      x: grid.x,
+      y: grid.y,
+      z: grid.z,
       type: 'contour',
       autocontour: false,
       connectgaps: false,
       hoverongaps: false,
-      reversescale: value.reverse,
       hovertemplate:
         `${value.xName}: %{x}<br>${value.yName}: %{y}<br>${value.zName}: %{z}<extra></extra>`,
     };
@@ -219,22 +273,167 @@
 
   function extremePoints() {
     const points = finiteScatterPoints();
-    if (points.length === 0) return null;
-    let min = points[0];
-    let max = points[0];
-    for (const point of points) {
-      if (point.z < min.z) min = point;
-      if (point.z > max.z) max = point;
+    if (points.length > 0) {
+      let min = points[0];
+      let max = points[0];
+      for (const point of points) {
+        if (point.z < min.z) min = point;
+        if (point.z > max.z) max = point;
+      }
+      return { min, max };
     }
-    return { min, max };
+    if (payload?.grid) {
+      const grid = payload.grid;
+      let min: { x: number; y: number; z: number } | null = null;
+      let max: { x: number; y: number; z: number } | null = null;
+      for (let row = 0; row < grid.ny; row += 1) {
+        for (let col = 0; col < grid.nx; col += 1) {
+          const z = grid.z[row * grid.nx + col];
+          if (typeof z !== 'number' || !Number.isFinite(z)) continue;
+          const point = { x: grid.x[col], y: grid.y[row], z };
+          if (!min || z < min.z) min = point;
+          if (!max || z > max.z) max = point;
+        }
+      }
+      if (min && max) return { min, max };
+    }
+    return null;
+  }
+
+  function finiteOverlayPoints() {
+    return overlayPoints.filter(
+      (point) => Number.isFinite(point.x) && Number.isFinite(point.y),
+    );
+  }
+
+  function overlayBubbleSizes(points: Array<{ size: number | null }>) {
+    const values = points
+      .map((point) => point.size)
+      .filter((value): value is number => value !== null && Number.isFinite(value));
+    if (values.length === 0) return points.map(() => 12);
+    const lo = Math.min(...values);
+    const hi = Math.max(...values);
+    if (hi - lo < 1e-12) return points.map(() => 14);
+    return points.map((point) =>
+      point.size !== null && Number.isFinite(point.size)
+        ? 6 + ((point.size - lo) / (hi - lo)) * 22
+        : 8,
+    );
+  }
+
+  function externalOverlayTraces2D(value: MapPlotPayload): any[] {
+    if (!showOverlay) return [];
+    const points = finiteOverlayPoints();
+    if (points.length === 0) return [];
+    const dark = isDark();
+    const bubble = overlayMode === 'bubble';
+    const detailText = points.map((point) => {
+      const parts: string[] = [];
+      if (point.label) parts.push(`标签: ${point.label}`);
+      if (point.size !== null && Number.isFinite(point.size)) {
+        parts.push(`尺寸: ${Number(point.size.toPrecision(5))}`);
+      }
+      return parts.length > 0 ? parts.join('<br>') : '实际落点';
+    });
+    const hovertemplate = overlayLabels
+      ? `${value.xName}: %{x:.5g}<br>${value.yName}: %{y:.5g}<br>%{hovertext}<extra></extra>`
+      : `${value.xName}: %{x:.5g}<br>${value.yName}: %{y:.5g}<br>%{text}<extra></extra>`;
+    return [
+      {
+        type: 'scatter',
+        mode: overlayLabels ? 'markers+text' : 'markers',
+        name: '实际落点',
+        x: points.map((point) => point.x),
+        y: points.map((point) => point.y),
+        marker: bubble
+          ? {
+              size: overlayBubbleSizes(points),
+              sizemode: 'diameter',
+              color: dark ? 'rgba(251, 113, 133, 0.55)' : 'rgba(225, 29, 72, 0.45)',
+              line: { color: dark ? '#fecdd3' : '#9f1239', width: 1 },
+            }
+          : {
+              size: 8,
+              symbol: 'circle',
+              color: '#e11d48',
+              line: { color: dark ? '#0f1a2b' : '#ffffff', width: 1.2 },
+            },
+        text: overlayLabels ? points.map((point) => point.label ?? '') : detailText,
+        ...(overlayLabels
+          ? {
+              hovertext: detailText,
+              textposition: 'top center',
+              textfont: { size: 10, color: dark ? '#fda4af' : '#be123c' },
+            }
+          : {}),
+        hovertemplate,
+        showlegend: overlayLegend,
+        zorder: 140,
+      },
+    ];
+  }
+
+  function curveOverlayTraces2D(value: MapPlotPayload): any[] {
+    if (!showCurves || overlayCurves.length === 0) return [];
+    const dark = isDark();
+    return overlayCurves.flatMap((curve) => {
+      if (curve.visible === false) return [];
+      const points = curve.points.filter(
+        (point) => Number.isFinite(point.x) && Number.isFinite(point.y),
+      );
+      if (points.length < 2) return [];
+      const labelMode = Boolean(curve.showLabels);
+      const mode = curve.showMarkers
+        ? labelMode
+          ? 'lines+markers+text'
+          : 'lines+markers'
+        : labelMode
+          ? 'lines+text'
+          : 'lines';
+      const hoverText = points.map((point) =>
+        point.label ? `${curve.name} · ${point.label}` : curve.name,
+      );
+      const hovertemplate = labelMode
+        ? `${value.xName}: %{x:.5g}<br>${value.yName}: %{y:.5g}<br>%{hovertext}<extra></extra>`
+        : `${value.xName}: %{x:.5g}<br>${value.yName}: %{y:.5g}<br>%{text}<extra></extra>`;
+      return [
+        {
+          type: 'scatter',
+          mode,
+          name: curve.name,
+          x: points.map((point) => point.x),
+          y: points.map((point) => point.y),
+          line: {
+            color: curve.color,
+            width: curve.width,
+            dash: curve.dash,
+          },
+          marker: {
+            size: 5,
+            color: curve.color,
+            line: { color: dark ? '#0f1a2b' : '#ffffff', width: 1 },
+          },
+          text: labelMode ? points.map((point) => point.label ?? '') : hoverText,
+          ...(labelMode
+            ? {
+                hovertext: hoverText,
+                textposition: 'top center',
+                textfont: { size: 10, color: curve.color },
+              }
+            : {}),
+          hovertemplate,
+          showlegend: overlayLegend,
+          zorder: 145,
+        },
+      ];
+    });
   }
 
   function overlayTraces2D(value: MapPlotPayload): any[] {
     const points = finiteScatterPoints();
-    if (points.length === 0) return [];
     const dark = isDark();
     const traces: any[] = [];
-    if (showScatter) {
+    if (showScatter && points.length > 0) {
       traces.push({
         type: 'scatter',
         mode: 'markers',
@@ -298,6 +497,151 @@
     return traces;
   }
 
+  function sampleGridZ(grid: MapPlotPayload['grid'], x: number, y: number): number | null {
+    const { nx, ny, x: gx, y: gy, z } = grid;
+    if (nx < 2 || ny < 2 || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+    if (x < gx[0] || x > gx[nx - 1] || y < gy[0] || y > gy[ny - 1]) return null;
+    let lo = 0;
+    let hi = nx - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (gx[mid] <= x) lo = mid;
+      else hi = mid;
+    }
+    const i = lo;
+    let loY = 0;
+    let hiY = ny - 1;
+    while (hiY - loY > 1) {
+      const mid = (loY + hiY) >> 1;
+      if (gy[mid] <= y) loY = mid;
+      else hiY = mid;
+    }
+    const j = loY;
+    const z00 = z[j * nx + i];
+    const z10 = z[j * nx + i + 1];
+    const z01 = z[(j + 1) * nx + i];
+    const z11 = z[(j + 1) * nx + i + 1];
+    if (
+      typeof z00 !== 'number' ||
+      typeof z10 !== 'number' ||
+      typeof z01 !== 'number' ||
+      typeof z11 !== 'number' ||
+      !Number.isFinite(z00) ||
+      !Number.isFinite(z10) ||
+      !Number.isFinite(z01) ||
+      !Number.isFinite(z11)
+    ) {
+      return null;
+    }
+    const dx = gx[i + 1] - gx[i] || 1;
+    const dy = gy[j + 1] - gy[j] || 1;
+    const tx = (x - gx[i]) / dx;
+    const ty = (y - gy[j]) / dy;
+    const a = z00 * (1 - tx) + z10 * tx;
+    const b = z01 * (1 - tx) + z11 * tx;
+    return a * (1 - ty) + b * ty;
+  }
+
+  function externalOverlayTraces3D(value: MapPlotPayload): any[] {
+    if (!showOverlay) return [];
+    const points = finiteOverlayPoints();
+    if (points.length === 0) return [];
+    const samples: Array<{ x: number; y: number; z: number; size: number | null; label: string | null }> = [];
+    for (const point of points) {
+      const z = sampleGridZ(value.grid, point.x, point.y);
+      if (z === null) continue;
+      samples.push({ x: point.x, y: point.y, z, size: point.size, label: point.label });
+    }
+    if (samples.length === 0) return [];
+    const dark = isDark();
+    const bubble = overlayMode === 'bubble';
+    const details = samples.map((point) => {
+      const parts: string[] = [];
+      if (point.label) parts.push(`标签: ${point.label}`);
+      if (point.size !== null && Number.isFinite(point.size)) {
+        parts.push(`尺寸: ${Number(point.size.toPrecision(5))}`);
+      }
+      return parts.length > 0 ? parts.join('<br>') : '实际落点';
+    });
+    return [
+      {
+        type: 'scatter3d',
+        mode: overlayLabels ? 'markers+text' : 'markers',
+        name: '实际落点',
+        x: samples.map((point) => point.x),
+        y: samples.map((point) => point.y),
+        z: samples.map((point) => point.z),
+        marker: bubble
+          ? {
+              size: overlayBubbleSizes(samples),
+              sizemode: 'diameter',
+              color: dark ? 'rgba(251, 113, 133, 0.55)' : 'rgba(225, 29, 72, 0.45)',
+              line: { color: dark ? '#fecdd3' : '#9f1239', width: 1 },
+            }
+          : {
+              size: 4,
+              color: '#e11d48',
+              line: { color: dark ? '#0f1a2b' : '#ffffff', width: 0.8 },
+            },
+        customdata: details,
+        ...(overlayLabels
+          ? {
+              text: samples.map((point) => point.label ?? ''),
+              textfont: { size: 10, color: dark ? '#fda4af' : '#be123c' },
+            }
+          : {}),
+        hovertemplate: `${value.xName}: %{x:.5g}<br>${value.yName}: %{y:.5g}<br>${value.zName}: %{z:.5g}<br>%{customdata}<extra></extra>`,
+        showlegend: overlayLegend,
+      },
+    ];
+  }
+
+  function curveOverlayTraces3D(value: MapPlotPayload): any[] {
+    if (!showCurves || overlayCurves.length === 0) return [];
+    return overlayCurves.flatMap((curve) => {
+      if (curve.visible === false) return [];
+      const samples: Array<{ x: number; y: number; z: number; label: string | null }> = [];
+      for (const point of curve.points) {
+        if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
+        const z = sampleGridZ(value.grid, point.x, point.y);
+        if (z === null) continue;
+        samples.push({ x: point.x, y: point.y, z, label: point.label });
+      }
+      if (samples.length < 2) return [];
+      const labelMode = Boolean(curve.showLabels);
+      const mode = curve.showMarkers
+        ? labelMode
+          ? 'lines+markers+text'
+          : 'lines+markers'
+        : labelMode
+          ? 'lines+text'
+          : 'lines';
+      return [
+        {
+          type: 'scatter3d',
+          mode,
+          name: curve.name,
+          x: samples.map((point) => point.x),
+          y: samples.map((point) => point.y),
+          z: samples.map((point) => point.z),
+          line: { color: curve.color, width: Math.max(1, curve.width), dash: curve.dash },
+          marker: { size: 3, color: curve.color },
+          customdata: samples.map((point) =>
+            point.label ? `${curve.name} · ${point.label}` : curve.name,
+          ),
+          ...(labelMode
+            ? {
+                text: samples.map((point) => point.label ?? ''),
+                textfont: { size: 10, color: curve.color },
+              }
+            : {}),
+          hovertemplate: `${value.xName}: %{x:.5g}<br>${value.yName}: %{y:.5g}<br>${value.zName}: %{z:.5g}<br>%{customdata}<extra></extra>`,
+          showlegend: overlayLegend,
+        },
+      ];
+    });
+  }
+
   function overlayTraces3D(): any[] {
     const points = finiteScatterPoints();
     if (points.length === 0) return [];
@@ -332,29 +676,155 @@
     return traces;
   }
 
-  function buildTraces(value: MapPlotPayload): any[] {
+  function colorbarCarrier(value: MapPlotPayload): any[] {
+    if (!value.fillEnabled || !value.showColorLegend || value.bands.length === 0) {
+      return [];
+    }
     return [
       {
-        ...common(value),
-        colorscale: value.colorscale,
+        type: 'scatter',
+        mode: 'markers',
+        x: [null],
+        y: [null],
+        marker: {
+          size: 0,
+          color: [value.zmin],
+          colorscale: value.colorscale,
+          cmin: value.zmin,
+          cmax: value.zmax,
+          showscale: true,
+          colorbar: colorbar(value),
+        },
+        hoverinfo: 'skip',
+        showlegend: false,
+      },
+    ];
+  }
+
+  function arithmeticBandTraces(
+    value: MapPlotPayload,
+    bands: MapPlotPayload['bands'],
+    stroke: any,
+    grid: ReturnType<typeof renderGrid>,
+  ): any[] | null {
+    if (bands.length < 3) return null;
+    const boundaries = bands.slice(0, -1).map((band) => band.hi);
+    const diffs = boundaries.slice(1).map((boundary, i) => boundary - boundaries[i]);
+    const step = diffs[0];
+    if (!Number.isFinite(step) || step <= 0) return null;
+    const tolerance = step * 1e-6;
+    if (diffs.some((diff) => Math.abs(diff - step) > tolerance)) return null;
+
+    const count = boundaries.length;
+    const colors = bands.map((band) => band.color);
+    return [
+      {
+        ...common(value, grid),
+        // Plotly 在 levels 填充时按 j/N 均匀采样 colorscale；将 band 颜色放到这些位置即可精确分色。
+        ...(value.fillEnabled
+          ? { colorscale: colors.map((color, j) => [j / count, color]) }
+          : {}),
         contours: {
           type: 'levels',
-          value: value.levels,
+          start: boundaries[0],
+          end: boundaries[boundaries.length - 1],
+          size: step,
           coloring: value.fillEnabled ? 'fill' : 'lines',
-          showlabels: true,
+          showlines: true,
+          showlabels: contourShowLabels,
           labelfont: labelFont(value),
           labelformat: value.labelFormat,
         },
-        line: {
-          color: value.line.color,
-          width: value.line.width,
-          smoothing: value.line.smoothing,
-        },
-        showscale: value.fillEnabled && value.showColorLegend,
-        colorbar: colorbar(value),
+        line: stroke,
+        showscale: false,
         showlegend: false,
       },
+    ];
+  }
+
+  function bandContoursTraces(
+    value: MapPlotPayload,
+    grid: ReturnType<typeof renderGrid>,
+  ): any[] {
+    const bands = value.bands.filter((band) => band.hi > band.lo);
+    if (bands.length === 0) return [];
+    const stroke = {
+      color: value.line.color,
+      width: value.line.width,
+      smoothing: value.line.smoothing,
+      dash: contourDash,
+    };
+    const fast = arithmeticBandTraces(value, bands, stroke, grid);
+    if (fast) return fast;
+    if (!value.fillEnabled) {
+      return bands.slice(0, -1).map((band) => ({
+        ...common(value, grid),
+        contours: {
+          type: 'constraint',
+          operation: '=',
+          value: band.hi,
+          coloring: 'lines',
+          showlines: true,
+          showlabels: contourShowLabels,
+          labelfont: labelFont(value),
+          labelformat: value.labelFormat,
+        },
+        line: stroke,
+        showscale: false,
+        showlegend: false,
+      }));
+    }
+
+    // 非等距级别回退：constraint 的阈值层语义：op '<' 填充 z > value，op '>' 填充 z < value。
+    // 先铺最高色带，再由高到低叠置下方色带；每层只画自己阈值的一条线并标一次标签。
+    const traces: any[] = [];
+    const top = bands[bands.length - 1];
+    traces.push({
+      ...common(value, grid),
+      contours: {
+        type: 'constraint',
+        operation: '<',
+        value: top.lo,
+        coloring: 'fill',
+        showlines: false,
+        showlabels: false,
+      },
+      fillcolor: top.color,
+      line: stroke,
+      showscale: false,
+      showlegend: false,
+    });
+    for (let i = bands.length - 2; i >= 0; i -= 1) {
+      const band = bands[i];
+      traces.push({
+        ...common(value, grid),
+        contours: {
+          type: 'constraint',
+          operation: '>',
+          value: band.hi,
+          coloring: 'fill',
+          showlines: true,
+          showlabels: contourShowLabels,
+          labelfont: labelFont(value),
+          labelformat: value.labelFormat,
+        },
+        fillcolor: band.color,
+        line: stroke,
+        showscale: false,
+        showlegend: false,
+      });
+    }
+    return traces;
+  }
+
+  function buildTraces(value: MapPlotPayload): any[] {
+    const grid = renderGrid(value);
+    return [
+      ...bandContoursTraces(value, grid),
+      ...colorbarCarrier(value),
       ...overlayTraces2D(value),
+      ...externalOverlayTraces2D(value),
+      ...curveOverlayTraces2D(value),
       ...hullCoverTraces(value),
       ...wotTrace(value),
     ];
@@ -394,6 +864,8 @@
         },
         hovertemplate: `${value.xName}: %{x}<br>${value.yName}: %{y}<br>${value.zName}: %{z}<extra></extra>`,
       },
+      ...externalOverlayTraces3D(value),
+      ...curveOverlayTraces3D(value),
       ...overlayTraces3D(),
     ];
   }
@@ -408,7 +880,7 @@
       plot_bgcolor: dark ? '#0f1a2b' : '#ffffff',
       font: { family: 'Inter, "Noto Sans SC", sans-serif', size: 12, color: textColor },
       margin: { l: 0, r: 0, t: 12, b: 0 },
-      showlegend: false,
+      showlegend: overlayLegend,
       uirevision: 'surface-view',
       scene: {
         xaxis: { title: `${value.xName} [${value.xUnit}]` },
@@ -436,7 +908,25 @@
       paper_bgcolor: dark ? '#0f1a2b' : '#ffffff',
       plot_bgcolor: dark ? '#0f1a2b' : '#ffffff',
       font: { family: 'Inter, "Noto Sans SC", sans-serif', size: 12, color: textColor },
-      margin: { l: 68, r: value.showColorLegend && value.fillEnabled ? 104 : 44, t: 20, b: 48 },
+      margin: {
+        l: 68,
+        r: value.showColorLegend && value.fillEnabled ? 104 : 44,
+        t: overlayLegend ? 44 : 20,
+        b: 48,
+      },
+      ...(overlayLegend
+        ? {
+            legend: {
+              orientation: 'h',
+              x: 0,
+              xanchor: 'left',
+              y: 1.02,
+              yanchor: 'bottom',
+              bgcolor: 'rgba(0,0,0,0)',
+              font: { size: 10, color: textColor },
+            },
+          }
+        : {}),
       xaxis: {
         title: { text: `${value.xName} [${value.xUnit}]`, font: { size: 11 } },
         gridcolor: gridColor,
@@ -452,7 +942,7 @@
         ...(yRange ? { range: yRange } : {}),
       },
       hovermode: 'closest',
-      showlegend: false,
+      showlegend: overlayLegend,
       uirevision: 'map-view',
     };
   }
@@ -489,7 +979,8 @@
     node.addEventListener('mousemove', handleHoverMove, true);
     node.addEventListener('mouseleave', handleMouseLeave);
     const observer = new ResizeObserver(() => {
-      plotly.Plots.resize(node);
+      if (!activeNow || node.clientWidth <= 0 || node.clientHeight <= 0) return;
+      if ((node as any).data || (node as any)._fullLayout) plotly.Plots.resize(node);
     });
     observer.observe(node);
     return () => {
@@ -502,14 +993,39 @@
   });
 
   $effect(() => {
+    activeNow = active;
+    if (!active || !mounted || !container) return;
+    const node = container;
+    const frame = requestAnimationFrame(() => {
+      if (node.clientWidth <= 0 || node.clientHeight <= 0) return;
+      if ((node as any).data || (node as any)._fullLayout) plotly.Plots.resize(node);
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
+  $effect(() => {
     void payload;
     void surface;
     void viewMode;
+    void contourDash;
+    void contourShowLabels;
+    void contourLabelSize;
+    void renderMaxDim;
     void scatterPoints;
     void showScatter;
     void showExtremes;
+    void overlayPoints;
+    void showOverlay;
+    void overlayMode;
+    void overlayLabels;
+    void overlayLegend;
+    void overlayCurves;
+    void showCurves;
     void mounted;
-    void render();
+    // 只订阅上方显式列出的顶层 props，避免 render 过程中把数万个坐标点注册为依赖。
+    untrack(() => {
+      void render();
+    });
   });
 </script>
 

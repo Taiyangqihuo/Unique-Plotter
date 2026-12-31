@@ -156,23 +156,23 @@ test('xy workspace plots dual axes and reports limit exceedances', async ({ page
   await expect(page.getByRole('heading', { name: '导入三列散点' })).toBeVisible();
   await page.getByRole('button', { name: '选择文件' }).click();
   await page.getByRole('button', { name: '确认导入' }).click();
-  await expect(page.locator('.js-plotly-plot').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('.js-plotly-plot:visible').first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('导入数据并生成网格后显示等值线或曲面图')).toHaveCount(0);
   await page.waitForTimeout(500);
 
   await page.getByRole('button', { name: '二维 XY 图' }).click();
   await expect(page.getByRole('heading', { name: '二维 XY 图表', exact: true })).toBeVisible();
-  await expect(page.locator('.js-plotly-plot')).toHaveCount(1);
+  await expect(page.locator('.js-plotly-plot:visible')).toHaveCount(1);
   await expect
     .poll(() =>
       page.evaluate(() => {
-        const gd = document.querySelector('.js-plotly-plot') as any;
+        const gd = [...document.querySelectorAll('.js-plotly-plot')].find((el) => (el as HTMLElement).offsetParent !== null) as any;
         return gd?.data?.length ?? 0;
       }),
     )
     .toBe(2);
   const defaultTraces = await page.evaluate(() => {
-    const gd = document.querySelector('.js-plotly-plot') as any;
+    const gd = [...document.querySelectorAll('.js-plotly-plot')].find((el) => (el as HTMLElement).offsetParent !== null) as any;
     return {
       primary: gd.data[0]?.y ?? [],
       secondaryAxis: gd.data[1]?.yaxis ?? '',
@@ -181,7 +181,10 @@ test('xy workspace plots dual axes and reports limit exceedances', async ({ page
   expect(defaultTraces.primary).toEqual([330, 296, 268, 252, 258, 278, 306]);
   expect(defaultTraces.secondaryAxis).toBe('y2');
   const defaults = await page.evaluate(() => {
-    const selects = [...document.querySelectorAll('aside select')] as HTMLSelectElement[];
+    const xyAside = [...document.querySelectorAll('aside')].find(
+      (el) => (el as HTMLElement).offsetParent !== null && el.textContent?.includes('二维 XY 图表配置'),
+    );
+    const selects = [...(xyAside?.querySelectorAll('select') ?? [])] as HTMLSelectElement[];
     return {
       primary: selects[0]?.value ?? '',
       secondary: selects[1]?.value ?? '',
@@ -218,11 +221,11 @@ test('xy workspace plots dual axes and reports limit exceedances', async ({ page
     .toEqual(['movingAverage', 4, 0]);
   await expect
     .poll(() =>
-      page.evaluate(() => (document.querySelector('.js-plotly-plot') as any)?.data?.length ?? 0),
+      page.evaluate(() => ([...document.querySelectorAll('.js-plotly-plot')].find((el) => (el as HTMLElement).offsetParent !== null) as any)?.data?.length ?? 0),
     )
     .toBe(3);
   const smoothTrace = await page.evaluate(() => {
-    const gd = document.querySelector('.js-plotly-plot') as any;
+    const gd = [...document.querySelectorAll('.js-plotly-plot')].find((el) => (el as HTMLElement).offsetParent !== null) as any;
     const trace = gd?.data?.[2];
     return { name: trace?.name ?? '', dash: trace?.line?.dash ?? '' };
   });
@@ -235,11 +238,31 @@ test('xy workspace plots dual axes and reports limit exceedances', async ({ page
   await page.getByRole('button', { name: '清除', exact: true }).click();
   await expect
     .poll(() =>
-      page.evaluate(() => (document.querySelector('.js-plotly-plot') as any)?.data?.length ?? 0),
+      page.evaluate(() => ([...document.querySelectorAll('.js-plotly-plot')].find((el) => (el as HTMLElement).offsetParent !== null) as any)?.data?.length ?? 0),
     )
     .toBe(2);
 
+  const xyPlotNodeSaved = await page.evaluate(() => {
+    const plot = [...document.querySelectorAll('.js-plotly-plot')].find(
+      (el) => (el as HTMLElement).offsetParent !== null,
+    );
+    (window as any).__xyPlotNode = plot;
+    return Boolean(plot);
+  });
+  expect(xyPlotNodeSaved).toBe(true);
+
   await page.getByRole('button', { name: '等值线图' }).click();
   await expect(page.getByRole('heading', { name: '等值线与标签' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '二维 XY 图表', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '二维 XY 图表', exact: true })).toBeHidden();
+  await page.getByRole('button', { name: '二维 XY 图' }).click();
+  await expect(page.getByRole('heading', { name: '二维 XY 图表', exact: true })).toBeVisible();
+  const xyPlotNodeStable = await page.evaluate(() => {
+    const plot = [...document.querySelectorAll('.js-plotly-plot')].find(
+      (el) => (el as HTMLElement).offsetParent !== null,
+    );
+    return plot === (window as any).__xyPlotNode;
+  });
+  expect(xyPlotNodeStable).toBe(true);
+  await page.getByRole('button', { name: '等值线图' }).click();
+  await expect(page.getByRole('heading', { name: '等值线与标签' })).toBeVisible();
 });

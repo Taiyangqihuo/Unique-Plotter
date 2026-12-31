@@ -91,9 +91,21 @@ test('imports data and renders the map without opening interpolation tab', async
             return dataset;
           case 'build_wot':
             return { name: 'WOT', x: [1200, 3000, 6000], y: [20.36, 116.55, 117.87], labels: [] };
-          case 'interpolate_grid':
+          case 'interpolate_grid': {
             (window as any).__lastInterpOptions = args?.options;
-            return { grid, displayGrid, hull };
+            const shift =
+              (args?.options?.nx === 120 ? 2 : 0) +
+              (args?.options?.method === 'rbfThinPlate' ? 1 : 0);
+            const nextGrid =
+              shift === 0
+                ? grid
+                : { ...grid, z: grid.z.map((v: number | null) => (v === null ? null : v + shift)) };
+            const nextDisplayGrid =
+              shift === 0
+                ? displayGrid
+                : { ...displayGrid, z: displayGrid.z.map((v: number) => v + shift) };
+            return { grid: nextGrid, displayGrid: nextDisplayGrid, hull };
+          }
           case 'build_map':
             return payload;
           default:

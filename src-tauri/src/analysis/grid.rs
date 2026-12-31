@@ -75,8 +75,8 @@ pub struct InterpResult {
 }
 
 fn clamp_density(value: usize) -> AppResult<usize> {
-    if !(100..=1000).contains(&value) {
-        return Err(AppError::new("网格行列数必须在 100 到 1000 之间"));
+    if !(2..=2000).contains(&value) {
+        return Err(AppError::new("网格行列数必须在 2 到 2000 之间"));
     }
     Ok(value)
 }
@@ -107,8 +107,8 @@ fn grid_bounds(
         let mut ymin = (extent.ymin / yt).floor() * yt;
         let mut xcount = ((extent.xmax - xmin) / xt).ceil() as usize + 1;
         let mut ycount = ((extent.ymax - ymin) / yt).ceil() as usize + 1;
-        xcount = xcount.clamp(100, 1000);
-        ycount = ycount.clamp(100, 1000);
+        xcount = xcount.clamp(2, 2000);
+        ycount = ycount.clamp(2, 2000);
         if xcount != ((extent.xmax - xmin) / xt).ceil() as usize + 1 {
             xmin = extent.xmin;
         }
@@ -396,12 +396,12 @@ mod tests {
     fn rejects_density_out_of_range() {
         let points = fixture_points();
         let opts = InterpOptions {
-            nx: 99,
+            nx: 1,
             ..Default::default()
         };
         assert!(interpolate(&points, &opts).is_err());
         let opts = InterpOptions {
-            nx: 1001,
+            nx: 2001,
             ..Default::default()
         };
         assert!(interpolate(&points, &opts).is_err());
@@ -417,6 +417,14 @@ mod tests {
         };
         let grid = interpolate(&points, &opts).unwrap();
         assert_eq!(grid.z.len(), 18_000);
+
+        let coarse = InterpOptions {
+            nx: 40,
+            ny: 60,
+            ..Default::default()
+        };
+        let coarse_grid = interpolate(&points, &coarse).unwrap();
+        assert_eq!((coarse_grid.nx, coarse_grid.ny), (40, 60));
     }
 
     #[test]
@@ -425,6 +433,23 @@ mod tests {
         let grid = interpolate(&points, &InterpOptions::default()).unwrap();
         let finite = grid.z.iter().filter(|v| v.is_finite()).count();
         assert!(finite > 2_000, "有效格点过少: {finite}");
+    }
+
+    #[test]
+    fn gbk_percent_efficiency_map_produces_drawable_grid() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("fixtures")
+            .join("DHT21 系统效率map 20220426.csv");
+        let dataset =
+            crate::io::map_import::import_map(&path, crate::io::map_import::ImportOptions::default())
+                .unwrap();
+        assert_eq!(dataset.points.len(), 262);
+        let result = interpolate_result(&dataset.points, &InterpOptions::default()).unwrap();
+        let finite = result.grid.z.iter().filter(|v| v.is_finite()).count();
+        assert!(finite > 2_000, "有效格点过少: {finite}");
+        assert!(result.display_grid.z.iter().all(|v| v.is_finite()));
+        assert!(result.hull.len() >= 4);
     }
 
     #[test]

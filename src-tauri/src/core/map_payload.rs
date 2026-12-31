@@ -64,6 +64,9 @@ pub struct SurfaceRequest {
     pub colorscale: Vec<(f64, String)>,
     pub zmin: f64,
     pub zmax: f64,
+    /// 曲面显示采样上限；None 使用默认 180，Some(0) 表示不降采样。
+    #[serde(default)]
+    pub max_dim: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize)]

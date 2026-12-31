@@ -127,6 +127,8 @@ export interface SurfaceRequest {
   colorscale: ColorStop[];
   zmin: number;
   zmax: number;
+  /** 曲面显示采样上限；0 表示不降采样，缺省为 180。 */
+  maxDim?: number | null;
 }
 
 export interface SurfacePayload {
@@ -156,6 +158,82 @@ export interface MapOpResult {
   grid: Grid;
   displayGrid: Grid;
   hull: Array<[number, number]>;
+}
+
+export interface FormulaCombineRequest {
+  m1: MapOperand;
+  m2: MapOperand;
+  formula: string;
+  m2XScale: number;
+  m2YScale: number;
+  opType: OpType;
+}
+
+export type EfficiencyUnit = 'auto' | 'fraction' | 'percent';
+
+export interface EfficiencyCombineRequest {
+  base: MapOperand;
+  aux: MapOperand;
+  speedRatio: number;
+  mechanicalEfficiency: number;
+  efficiencyUnit: EfficiencyUnit;
+}
+
+export interface OverlayPoint {
+  x: number;
+  y: number;
+  size: number | null;
+  label: string | null;
+}
+
+export type OverlayCurveDash = 'solid' | 'dash' | 'dot' | 'dashdot';
+
+export interface OverlayCurvePoint {
+  x: number;
+  y: number;
+  label: string | null;
+}
+
+export interface OverlayCurve {
+  id: string;
+  name: string;
+  points: OverlayCurvePoint[];
+  color: string;
+  width: number;
+  dash: OverlayCurveDash;
+  showMarkers: boolean;
+  visible?: boolean;
+  showLabels?: boolean;
+}
+
+export interface MapDomain {
+  xmin: number;
+  xmax: number;
+  ymin: number;
+  ymax: number;
+}
+
+export type OptimalObjective = 'min' | 'max';
+
+export interface OptimalCurveConstraints {
+  zMin?: number | null;
+  zMax?: number | null;
+  xMin?: number | null;
+  xMax?: number | null;
+  yMin?: number | null;
+  yMax?: number | null;
+}
+
+export interface OptimalCurvePoint {
+  power: number;
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface OptimalCurveResult {
+  points: OptimalCurvePoint[];
+  skippedPowers: number[];
 }
 
 export interface Series {
@@ -254,9 +332,22 @@ export interface SavedMapState {
   lineColor: string;
   lineWidth: number;
   lineSmoothing: number;
+  lineDash?: ContourLineDash;
+  showContourLabels?: boolean;
+  contourLabelSize?: number;
   connection: Connection;
   surfaceStyle: SurfaceStyle;
   viewMode: '2d' | '3d';
+  overlayCurves?: OverlayCurve[];
+  showCurves?: boolean;
+  overlayPoints?: OverlayPoint[];
+  showOverlay?: boolean;
+  overlayMode?: 'scatter' | 'bubble';
+  overlayLabels?: boolean;
+  overlayLegend?: boolean;
+  overlayName?: string;
+  showScatter?: boolean;
+  showExtremes?: boolean;
 }
 
 export interface SavedProject {
@@ -271,6 +362,7 @@ export interface SavedProject {
 
 export type AutoMode = 'manual' | 'standard' | 'steps125' | 'linear';
 export type Connection = 'polygon' | 'spline';
+export type ContourLineDash = 'solid' | 'dash' | 'dot' | 'dashdot' | 'longdash';
 
 export interface ColorBand {
   lo: number;

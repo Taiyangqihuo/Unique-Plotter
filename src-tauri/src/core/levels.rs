@@ -1,6 +1,6 @@
 use crate::core::error::{AppError, AppResult};
 
-pub const MAX_LEVELS: usize = 99;
+pub const MAX_LEVELS: usize = 500;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum LevelMode {
@@ -207,9 +207,16 @@ mod tests {
     }
 
     #[test]
-    fn rejects_more_than_99_values() {
-        let values: Vec<f64> = (0..100).map(|i| i as f64).collect();
-        assert!(expand_levels(&LevelMode::Manual(values), 0.0, 100.0).is_err());
+    fn allows_up_to_500_levels_and_rejects_above() {
+        let ok: Vec<f64> = (0..500).map(|i| i as f64).collect();
+        assert_eq!(
+            expand_levels(&LevelMode::Manual(ok), 0.0, 500.0).unwrap().len(),
+            500
+        );
+        let too_many: Vec<f64> = (0..501).map(|i| i as f64).collect();
+        assert!(expand_levels(&LevelMode::Manual(too_many), 0.0, 501.0).is_err());
+        assert!(expand_levels(&LevelMode::Standard(500), 0.0, 100.0).is_ok());
+        assert!(expand_levels(&LevelMode::Standard(501), 0.0, 100.0).is_err());
     }
 
     #[test]

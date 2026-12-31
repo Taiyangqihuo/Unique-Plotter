@@ -1,9 +1,12 @@
 pub mod colorscale;
+pub mod efficiency;
+pub mod formula;
 pub mod grid;
 pub mod hull;
 pub mod limits;
 pub mod map_ops;
 pub mod map_view;
+pub mod optimal;
 pub mod section;
 pub mod smooth;
 pub mod surface;

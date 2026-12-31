@@ -139,7 +139,7 @@
               <span>
                 若新旧单位属于同一量纲，按换算关系同步数据数值
                 <span class="mt-0.5 block text-[10px] font-normal leading-4 text-muted-foreground">
-                  勾选后会同步缩放原始数据并重新网格化；依赖旧数值的派生差值图会失效并移除。
+                  勾选后会同步缩放原始数据并重新网格化；依赖旧数值的派生图会失效并移除。
                 </span>
               </span>
             </label>

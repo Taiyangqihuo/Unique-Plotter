@@ -2,7 +2,7 @@ use crate::core::map_payload::{SurfacePayload, SurfaceRequest};
 use crate::core::model::{Grid, SurfaceKind};
 
 fn downsample(grid: &Grid, max: usize) -> Grid {
-    if grid.nx <= max && grid.ny <= max {
+    if max == 0 || (grid.nx <= max && grid.ny <= max) {
         return grid.clone();
     }
     let indices = |size: usize| -> Vec<usize> {
@@ -36,7 +36,7 @@ pub fn build_surface_payload(req: SurfaceRequest) -> SurfacePayload {
     ) {
         downsample(&grid, 20)
     } else {
-        grid
+        downsample(&grid, req.max_dim.unwrap_or(180))
     };
     let z = grid
         .z
@@ -93,6 +93,7 @@ mod tests {
             colorscale: vec![(0.0, "#000000".into()), (1.0, "#ffffff".into())],
             zmin: 0.0,
             zmax: 15.0,
+            max_dim: None,
         }
     }
 
@@ -110,5 +111,43 @@ mod tests {
         let payload = build_surface_payload(req);
         assert_eq!(payload.z.len(), 20);
         assert!(payload.z.iter().all(|row| row.len() == 20));
+    }
+}
+
+#[cfg(test)]
+mod max_dim_tests {
+    use super::*;
+    use crate::core::model::SurfaceStyle;
+
+    #[test]
+    fn max_dim_overrides_or_disables_surface_downsampling() {
+        let nx = 40;
+        let ny = 30;
+        let mut base = SurfaceRequest {
+            grid: Grid {
+                x: (0..nx).map(|i| i as f64).collect(),
+                y: (0..ny).map(|i| i as f64).collect(),
+                z: (0..nx * ny).map(|i| (i % 20) as f64).collect(),
+                nx,
+                ny,
+            },
+            style: SurfaceStyle::default(),
+            colorscale: vec![(0.0, "#000000".into()), (1.0, "#ffffff".into())],
+            zmin: 0.0,
+            zmax: 19.0,
+            max_dim: None,
+        };
+        assert_eq!(build_surface_payload(base.clone()).x.len(), 40);
+
+        base.max_dim = Some(10);
+        let small = build_surface_payload(base.clone());
+        assert_eq!(small.x.len(), 10);
+        assert_eq!(small.y.len(), 10);
+
+        base.max_dim = Some(0);
+        let full = build_surface_payload(base);
+        assert_eq!((full.x.len(), full.y.len()), (40, 30));
+        assert_eq!(full.z.len(), 30);
+        assert_eq!(full.z[0].len(), 40);
     }
 }

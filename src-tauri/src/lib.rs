@@ -10,6 +10,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             commands::preview_file,
+            commands::read_text_file,
             commands::import_map,
             commands::import_matrix,
             commands::matrix_grid,
@@ -25,6 +26,9 @@ pub fn run() {
             commands::const_section,
             commands::curve_section,
             commands::map_operation,
+            commands::combine_efficiency_maps,
+            commands::combine_by_formula,
+            commands::extract_optimal_curve,
             commands::save_project,
             commands::load_project,
             commands::write_export,

@@ -68,11 +68,11 @@
 
   let valid = $derived(
     Number.isInteger(draft.nx) &&
-      draft.nx >= 100 &&
-      draft.nx <= 1000 &&
+      draft.nx >= 2 &&
+      draft.nx <= 2000 &&
       Number.isInteger(draft.ny) &&
-      draft.ny >= 100 &&
-      draft.ny <= 1000,
+      draft.ny >= 2 &&
+      draft.ny <= 2000,
   );
 
   function update(patch: Partial<InterpOptions>) {
@@ -159,11 +159,11 @@
     <div class="grid grid-cols-2 gap-3">
       <div>
         <label class="field-label" for="grid-nx">列数 nx</label>
-        <input id="grid-nx" type="number" min="100" max="1000" class="field-input font-mono" value={draft.nx} oninput={(e) => update({ nx: numberValue(e, 100) })} />
+        <input id="grid-nx" type="number" min="2" max="2000" class="field-input font-mono" value={draft.nx} oninput={(e) => update({ nx: numberValue(e, 2) })} />
       </div>
       <div>
         <label class="field-label" for="grid-ny">行数 ny</label>
-        <input id="grid-ny" type="number" min="100" max="1000" class="field-input font-mono" value={draft.ny} oninput={(e) => update({ ny: numberValue(e, 100) })} />
+        <input id="grid-ny" type="number" min="2" max="2000" class="field-input font-mono" value={draft.ny} oninput={(e) => update({ ny: numberValue(e, 2) })} />
       </div>
     </div>
 
@@ -193,7 +193,7 @@
         onclick={() => onApply({ ...draft })}
       >{busy ? '重绘中…' : '重绘'}</button>
       {#if dirty}
-        <span class="pt-2 text-[11px] leading-4 text-muted-foreground">{valid ? '参数已修改，点击重绘生效。' : '行列数必须是 100–1000 的整数。'}</span>
+        <span class="pt-2 text-[11px] leading-4 text-muted-foreground">{valid ? '参数已修改，点击重绘生效。' : '行列数必须是 2–2000 的整数。'}</span>
       {:else}
         <span class="pt-2 text-[11px] leading-4 text-muted-foreground">当前已应用 {options.nx} × {options.ny} 网格。</span>
       {/if}

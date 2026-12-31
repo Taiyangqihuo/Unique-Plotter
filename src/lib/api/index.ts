@@ -2,6 +2,8 @@ import { invoke } from '@tauri-apps/api/core';
 import type {
   ColorStop,
   CurveMode,
+  EfficiencyCombineRequest,
+  FormulaCombineRequest,
   Grid,
   ImportOptions,
   InterpOptions,
@@ -15,6 +17,9 @@ import type {
   MapPlotPayload,
   MatrixImportOptions,
   OpType,
+  OptimalCurveConstraints,
+  OptimalCurveResult,
+  OptimalObjective,
   ProjectBundle,
   ProjectFile,
   SectionAxis,
@@ -27,6 +32,10 @@ import type {
 
 export function previewFile(path: string, limit = 5): Promise<string[]> {
   return invoke<string[]>('preview_file', { path, limit });
+}
+
+export function readTextFile(path: string): Promise<string> {
+  return invoke<string>('read_text_file', { path });
 }
 
 export function importMap(path: string, options: ImportOptions): Promise<XyzDataset> {
@@ -92,6 +101,39 @@ export function mapOperation(
   opType: OpType,
 ): Promise<MapOpResult> {
   return invoke<MapOpResult>('map_operation', { m1, m2, op, opType });
+}
+
+export function combineEfficiencyMaps(
+  request: EfficiencyCombineRequest,
+): Promise<MapOpResult> {
+  return invoke<MapOpResult>('combine_efficiency_maps', { request });
+}
+
+export function combineByFormula(request: FormulaCombineRequest): Promise<MapOpResult> {
+  return invoke<MapOpResult>('combine_by_formula', { request });
+}
+
+export function extractOptimalCurve(
+  grid: Grid,
+  powers: number[],
+  objective: OptimalObjective,
+  samplesPerPower = 256,
+  constraints: OptimalCurveConstraints = {},
+): Promise<OptimalCurveResult> {
+  return invoke<OptimalCurveResult>('extract_optimal_curve', {
+    request: {
+      grid,
+      powers,
+      objective,
+      samplesPerPower,
+      zMin: constraints.zMin ?? null,
+      zMax: constraints.zMax ?? null,
+      xMin: constraints.xMin ?? null,
+      xMax: constraints.xMax ?? null,
+      yMin: constraints.yMin ?? null,
+      yMax: constraints.yMax ?? null,
+    },
+  });
 }
 
 export function saveProject(

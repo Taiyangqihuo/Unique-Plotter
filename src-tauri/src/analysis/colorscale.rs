@@ -125,23 +125,38 @@ pub fn build_bands(
     palette: &str,
     reverse: bool,
 ) -> Vec<ColorBand> {
-    let colors = sample_palette(palette, levels.len() + 1, reverse);
-    let mut bands = Vec::with_capacity(levels.len() + 1);
-    for i in 0..=levels.len() {
-        let lo = if i == 0 { zmin } else { levels[i - 1] };
-        let hi = if i == levels.len() { zmax } else { levels[i] };
-        bands.push(ColorBand {
+    if !zmin.is_finite() || !zmax.is_finite() || zmax <= zmin {
+        return Vec::new();
+    }
+    let mut boundaries = vec![zmin, zmax];
+    for &level in levels {
+        if level.is_finite() && level > zmin && level < zmax {
+            boundaries.push(level);
+        }
+    }
+    boundaries.sort_by(|a, b| a.total_cmp(b));
+    boundaries.dedup_by(|a, b| (*a - *b).abs() <= 1e-12);
+
+    let intervals: Vec<(f64, f64)> = boundaries
+        .windows(2)
+        .filter(|pair| pair[1] - pair[0] > 1e-12)
+        .map(|pair| (pair[0], pair[1]))
+        .collect();
+    let colors = sample_palette(palette, intervals.len(), reverse);
+    intervals
+        .into_iter()
+        .enumerate()
+        .map(|(i, (lo, hi))| ColorBand {
             lo,
             hi,
             color: colors[i].clone(),
-        });
-    }
-    bands
+        })
+        .collect()
 }
 
-/// 等距 levels 与非等距 levels 共用同一份 bands，生成硬边 colorscale。
+/// 相邻 band 边界之间生成硬边 colorscale；零宽区间已在上游排除。
 pub fn build_colorscale(style: &IsolineStyle, zmin: f64, zmax: f64) -> Vec<(f64, String)> {
-    let bands = if style.bands.len() == style.levels.len() + 1 {
+    let bands = if !style.bands.is_empty() {
         style.bands.clone()
     } else {
         build_bands(&style.levels, zmin, zmax, "viridis", false)
@@ -156,12 +171,12 @@ pub fn build_colorscale(style: &IsolineStyle, zmin: f64, zmax: f64) -> Vec<(f64,
     let position = |v: f64| ((v - zmin) / span).clamp(0.0, 1.0);
     let epsilon = 1e-6;
     let mut stops = vec![(0.0_f64, bands[0].color.clone())];
-    for (i, level) in style.levels.iter().enumerate() {
-        let t = position(*level);
+    for pair in bands.windows(2) {
+        let t = position(pair[0].hi);
         let low = (t - epsilon).max(0.0);
         let high = (t + epsilon).min(1.0);
-        stops.push((low, bands[i].color.clone()));
-        stops.push((high, bands[i + 1].color.clone()));
+        stops.push((low, pair[0].color.clone()));
+        stops.push((high, pair[1].color.clone()));
     }
     stops.push((1.0, bands.last().unwrap().color.clone()));
     stops

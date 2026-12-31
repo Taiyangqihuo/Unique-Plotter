@@ -283,6 +283,17 @@ test('import preview is tabular and two maps compute a difference', async ({ pag
     .textContent();
   expect(derivedOptionText).toContain('对比图B − 基准图A');
   expect(derivedOptionText).toContain('派生图');
-  await page.getByRole('button', { name: '关闭' }).click();
+  await page.getByRole('button', { name: '关闭', exact: true }).click();
   await expect(page.getByRole('heading', { name: '两幅 Map 图运算' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: '关闭图件 对比图B.csv' }).click();
+  await expect(page.getByRole('tab')).toHaveCount(1);
+  await expect(page.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.js-plotly-plot:visible').first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: /差值 M1 − M2/ })).toHaveCount(0);
+
+  await page.getByRole('button', { name: /^关闭图件 / }).click();
+  await expect(page.getByRole('tab')).toHaveCount(0);
+  await expect(page.getByText('尚未导入图件')).toBeVisible();
+  await expect(page.locator('.js-plotly-plot:visible')).toHaveCount(0);
 });

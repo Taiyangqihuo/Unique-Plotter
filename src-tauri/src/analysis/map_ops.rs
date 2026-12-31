@@ -45,7 +45,7 @@ pub struct MapOpResult {
     pub hull: Vec<(f64, f64)>,
 }
 
-fn overlap(g1: &Grid, g2: &Grid) -> AppResult<(f64, f64, f64, f64)> {
+pub(crate) fn overlap(g1: &Grid, g2: &Grid) -> AppResult<(f64, f64, f64, f64)> {
     let xmin = g1.x[0].max(g2.x[0]);
     let xmax = g1.x[g1.nx - 1].min(g2.x[g2.nx - 1]);
     let ymin = g1.y[0].max(g2.y[0]);
@@ -56,7 +56,7 @@ fn overlap(g1: &Grid, g2: &Grid) -> AppResult<(f64, f64, f64, f64)> {
     Ok((xmin, xmax, ymin, ymax))
 }
 
-fn filter_coords(coords: &[f64], lo: f64, hi: f64) -> Vec<f64> {
+pub(crate) fn filter_coords(coords: &[f64], lo: f64, hi: f64) -> Vec<f64> {
     coords
         .iter()
         .copied()
@@ -64,7 +64,7 @@ fn filter_coords(coords: &[f64], lo: f64, hi: f64) -> Vec<f64> {
         .collect()
 }
 
-fn linspace(lo: f64, hi: f64, count: usize) -> Vec<f64> {
+pub(crate) fn linspace(lo: f64, hi: f64, count: usize) -> Vec<f64> {
     (0..count)
         .map(|i| lo + i as f64 * (hi - lo) / (count - 1) as f64)
         .collect()
@@ -132,7 +132,7 @@ fn polygon_array(points: &[(f64, f64)]) -> AppResult<Array2<f64>> {
     .map_err(|e| AppError::new(format!("多边形构造失败: {e}")))
 }
 
-fn intersect_hulls(h1: &[(f64, f64)], h2: &[(f64, f64)]) -> Option<Vec<(f64, f64)>> {
+pub(crate) fn intersect_hulls(h1: &[(f64, f64)], h2: &[(f64, f64)]) -> Option<Vec<(f64, f64)>> {
     let p1 = normalize_polygon(h1);
     let p2 = normalize_polygon(h2);
     if p1.len() < 4 || p2.len() < 4 {
@@ -146,7 +146,7 @@ fn intersect_hulls(h1: &[(f64, f64)], h2: &[(f64, f64)]) -> Option<Vec<(f64, f64
     (hull.len() >= 4).then_some(hull)
 }
 
-fn hull_of_finite(grid: &Grid) -> Vec<(f64, f64)> {
+pub(crate) fn hull_of_finite(grid: &Grid) -> Vec<(f64, f64)> {
     let mut points = Vec::new();
     for (row, &y) in grid.y.iter().enumerate() {
         for (col, &x) in grid.x.iter().enumerate() {
